@@ -4,6 +4,7 @@
 import { useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import Link from 'next/link';
+import Image from 'next/image';
 import { browserDb } from '@/lib/supabase-browser';
 
 type AuthFormProps = {
@@ -158,20 +159,59 @@ export default function AuthForm({ mode }: AuthFormProps) {
   }
 
   return (
-    <div className="max-w-md mx-auto px-5 py-20">
-      <p className="eyebrow">
-        {hasInvitation
-          ? 'LEGAVORA TEAM ONBOARDING'
-          : 'AUTHOR WORKSPACE'}
-      </p>
+    <div className="max-w-md mx-auto px-5 py-12 sm:py-16">
 
-      <h1 className="heading text-4xl mt-3">
-        {mode === 'login'
-          ? 'Welcome back'
-          : hasInvitation
-            ? 'Create your team account'
-            : 'Create your author account'}
-      </h1>
+      {/* Official corporate branding */}
+
+      <div className="flex flex-col items-center text-center mb-8">
+
+        <Link
+          href="/"
+          aria-label="Legavora homepage"
+          className="inline-flex items-center justify-center"
+        >
+          <Image
+            src="/legavora-logo.png"
+            alt="Legavora Global Services Ltd"
+            width={210}
+            height={145}
+            priority
+            style={{
+              width: '175px',
+              maxWidth: '100%',
+              height: 'auto',
+              objectFit: 'contain',
+            }}
+          />
+        </Link>
+
+        <p className="mt-4 text-xs font-semibold tracking-widest text-[#a67c36] uppercase">
+          Publishing, Marketing &amp; Author Growth
+        </p>
+
+        <div className="mt-5 h-px w-20 bg-[#c6a56a]" />
+
+      </div>
+
+      {/* Authentication heading */}
+
+      <div className="text-center">
+
+        <p className="eyebrow">
+          {hasInvitation
+            ? 'LEGAVORA TEAM ONBOARDING'
+            : 'AUTHOR WORKSPACE'}
+        </p>
+
+        <h1 className="heading text-4xl mt-3">
+          {mode === 'login'
+            ? 'Welcome back'
+            : hasInvitation
+              ? 'Create your team account'
+              : 'Create your author account'}
+        </h1>
+
+      </div>
 
       {hasInvitation && (
         <p className="mt-4 text-sm text-slate-600">
@@ -181,6 +221,8 @@ export default function AuthForm({ mode }: AuthFormProps) {
           after you accept the invitation.
         </p>
       )}
+
+      {/* Authentication form */}
 
       <form
         onSubmit={submit}
@@ -320,6 +362,46 @@ export default function AuthForm({ mode }: AuthFormProps) {
           </p>
         )}
       </form>
+
+      {/* Corporate authentication footer */}
+
+      <div className="mt-8 text-center">
+
+        <p className="text-xs font-semibold text-slate-600">
+          Legavora Global Services Ltd
+        </p>
+
+        <p className="mt-2 text-xs text-slate-500">
+          Your Book. Your Rights. Your Royalties.
+        </p>
+
+        <div className="mt-4 flex flex-wrap items-center justify-center gap-4 text-xs text-slate-500">
+
+          <Link
+            href="/privacy"
+            className="hover:underline"
+          >
+            Privacy Policy
+          </Link>
+
+          <Link
+            href="/terms"
+            className="hover:underline"
+          >
+            Terms of Service
+          </Link>
+
+          <Link
+            href="/contact"
+            className="hover:underline"
+          >
+            Get Support
+          </Link>
+
+        </div>
+
+      </div>
+
     </div>
   );
 }
