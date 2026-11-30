@@ -165,19 +165,28 @@ export default async function Admin() {
   return (
     <main className="max-w-7xl mx-auto px-5 py-16">
       <div className="flex flex-wrap items-center justify-between gap-6">
-        <div>
-          <p className="eyebrow">
-            LEGAVORA OPERATIONS
-          </p>
+        <div className="flex min-w-0 flex-wrap items-center gap-5 sm:gap-7">
+          <Link href="/" aria-label="Legavora homepage" className="shrink-0">
+            <img
+              src="/legavora-logo.png"
+              alt="Legavora Global Services Ltd"
+              className="h-20 w-auto max-w-[140px] object-contain sm:h-24 sm:max-w-[170px]"
+            />
+          </Link>
+          <div className="min-w-0">
+            <p className="eyebrow">
+              LEGAVORA OPERATIONS
+            </p>
 
-          <h1 className="heading text-4xl mt-3">
-            Administration
-          </h1>
+            <h1 className="heading text-4xl mt-3">
+              Administration
+            </h1>
 
-          <p className="text-slate-600 mt-3">
-            Manage authors, publishing projects, invoices,
-            approvals, and distribution operations.
-          </p>
+            <p className="text-slate-600 mt-3">
+              Manage authors, publishing projects, invoices,
+              approvals, and distribution operations.
+            </p>
+          </div>
         </div>
         <NotificationBell />
       </div>
