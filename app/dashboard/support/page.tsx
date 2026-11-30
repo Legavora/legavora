@@ -9,10 +9,7 @@ import {
   LifeBuoy,
 } from "lucide-react";
 
-import {
-  currentUser,
-  serverDb,
-} from "@/lib/supabase";
+import { currentUser } from "@/lib/supabase";
 
 import {
   getSupportTicketSummary,
@@ -28,13 +25,11 @@ export const metadata = {
 };
 
 export default async function AuthorSupportPage() {
-  const user = await currentUser();
+  const { db: supabase, user } = await currentUser();
 
   if (!user) {
     redirect("/login");
   }
-
-  const supabase = await serverDb();
 
   const {
     data: profile,
