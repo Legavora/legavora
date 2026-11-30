@@ -129,15 +129,6 @@ function validEmail(value: string): boolean {
   );
 }
 
-function validUuid(value: unknown): value is string {
-  return (
-    typeof value === 'string' &&
-    /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(
-      value
-    )
-  );
-}
-
 function claimArguments(claim: Claim) {
   return {
     p_queue_id: claim.queue_id,
@@ -186,10 +177,9 @@ async function checkEligibility(
   return data === true;
 }
 
-async function processTestClaim(
+async function processClaim(
   db: WorkerClient,
-  claim: Claim,
-  testEmail: string
+  claim: Claim
 ): Promise<string> {
   let providerInvoked = false;
 
@@ -218,11 +208,11 @@ async function processTestClaim(
       );
     }
 
-    if (notification.event_type !== TEST_EVENT) {
+    if (notification.event_type === TEST_EVENT) {
       return recordFailure(
         db,
         claim,
-        'Test notification restriction failed',
+        'Retired test notification excluded',
         false
       );
     }
@@ -258,13 +248,12 @@ async function processTestClaim(
     if (
       !recipientEmail ||
       !recipient.email_confirmed_at ||
-      !validEmail(recipientEmail) ||
-      normalizeEmail(recipientEmail) !== testEmail
+      !validEmail(recipientEmail)
     ) {
       return recordFailure(
         db,
         claim,
-        'Authorized test recipient verification failed',
+        'Verified recipient required',
         false
       );
     }
@@ -410,7 +399,6 @@ async function processTestClaim(
       !Array.isArray(savedPayload.to) ||
       savedPayload.to.length !== 1 ||
       typeof savedPayload.to[0] !== 'string' ||
-      normalizeEmail(savedPayload.to[0]) !== testEmail ||
       normalizeEmail(savedPayload.to[0]) !==
         normalizeEmail(recipientEmail) ||
       savedPayload.from !==
@@ -447,7 +435,7 @@ async function processTestClaim(
     if (
       !latestAuth.user.email ||
       !latestAuth.user.email_confirmed_at ||
-      normalizeEmail(latestAuth.user.email) !== testEmail
+      normalizeEmail(latestAuth.user.email) !== normalizeEmail(recipientEmail)
     ) {
       return recordFailure(
         db,
@@ -556,138 +544,35 @@ export async function POST(request: NextRequest) {
   const mode =
     process.env.NOTIFICATION_EMAIL_MODE?.trim();
 
-  // This deployment supports controlled testing only.
-  // Live processing requires a separately reviewed release.
-
-  if (mode !== 'test') {
-    return respond(
-      {
-        success: false,
-        delivery_enabled: false,
-        error: 'Only controlled test mode is supported',
-      },
-      503
-    );
+  // Regular delivery is restricted to production. Preview shares the live database.
+  if (mode !== 'live' || process.env.VERCEL_ENV !== 'production') {
+    return respond({ success: false, delivery_enabled: false,
+      error: 'Regular delivery requires explicitly enabled production live mode' }, 503);
   }
-
-  if (process.env.VERCEL_ENV !== 'preview') {
-    return respond(
-      {
-        success: false,
-        delivery_enabled: false,
-        error: 'Test worker requires a preview deployment',
-      },
-      503
-    );
-  }
-
-  const testEmail = normalizeEmail(
-    process.env.NOTIFICATION_TEST_EMAIL || ''
-  );
-
-  if (
-    !validEmail(testEmail) ||
-    !process.env.RESEND_API_KEY?.trim() ||
-    !process.env.LEGAVORA_APP_URL?.trim()
-  ) {
-    return respond(
-      {
-        success: false,
-        delivery_enabled: false,
-        error: 'Test configuration unavailable',
-      },
-      503
-    );
-  }
-
-  let queueId: unknown;
 
   try {
-    const raw = await request.text();
-
-    if (raw.length > 2048) {
-      return respond(
-        {
-          success: false,
-          error: 'Invalid request size',
-        },
-        400
-      );
+    const origin = new URL(process.env.LEGAVORA_APP_URL || '');
+    if (origin.origin !== 'https://legavora.com' || origin.href !== 'https://legavora.com/' ||
+        !process.env.RESEND_API_KEY?.trim()) {
+      return respond({ success: false, error: 'Live configuration unavailable' }, 503);
     }
-
-    const body = JSON.parse(raw);
-    queueId = body?.queue_id;
-  } catch {
-    return respond(
-      {
-        success: false,
-        error: 'Valid JSON request required',
-      },
-      400
-    );
-  }
-
-  if (!validUuid(queueId)) {
-    return respond(
-      {
-        success: false,
-        error: 'Valid test queue ID required',
-      },
-      400
-    );
-  }
-
-  try {
     const db = createWorkerClient();
-
-    const { data, error } = await db.rpc(
-      'claim_test_notification_email',
-      {
-        p_queue_id: queueId,
-        p_test_email: testEmail,
-      }
-    );
-
-    if (error) {
-      return respond(
-        {
-          success: false,
-          error: 'Test queue claim unavailable',
-        },
-        503
-      );
+    const { error: recoveryError } = await db.rpc('recover_interrupted_notification_emails', {
+      p_timeout_minutes: 15, p_batch_size: 50,
+    });
+    if (recoveryError) {
+      return respond({ success: false, error: 'Queue recovery unavailable' }, 503);
     }
-
-    const claims = Array.isArray(data)
-      ? (data as Claim[])
-      : [];
-
+    const { data, error } = await db.rpc('claim_notification_emails', { p_batch_size: 1 });
+    if (error || !Array.isArray(data) || data.length > 1) {
+      return respond({ success: false, error: 'Queue claim unavailable' }, 503);
+    }
+    const claims = data as Claim[];
     if (claims.length === 0) {
-      return respond({
-        success: true,
-        delivery_enabled: true,
-        mode: 'test',
-        processed: 0,
-        sent: 0,
-        message: 'No eligible test notification found.',
-      });
+      return respond({ success: true, delivery_enabled: true, mode: 'live',
+        processed: 0, sent: 0, message: 'No eligible notification found.' });
     }
-
-    if (claims.length !== 1) {
-      return respond(
-        {
-          success: false,
-          error: 'Unexpected test claim result',
-        },
-        500
-      );
-    }
-
-    const outcome = await processTestClaim(
-      db,
-      claims[0],
-      testEmail
-    );
+    const outcome = await processClaim(db, claims[0]);
 
     const uncertain =
       outcome === 'delivery_recording_uncertain' ||
@@ -699,7 +584,7 @@ export async function POST(request: NextRequest) {
         service: 'Legavora Notification Email Worker',
         authentication: 'verified',
         delivery_enabled: true,
-        mode: 'test',
+        mode: 'live',
         processed: 1,
         sent: outcome === 'sent' ? 1 : 0,
         outcome,
