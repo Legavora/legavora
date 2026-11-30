@@ -1,9 +1,9 @@
-
 import { currentUser } from '@/lib/supabase';
 import { redirect } from 'next/navigation';
 import Link from 'next/link';
 import Logout from '@/components/Logout';
 import NotificationBell from '@/components/NotificationBell';
+import { Headset, ArrowRight, Plus, Ticket, MessageCircle } from 'lucide-react';
 
 export const dynamic = 'force-dynamic';
 
@@ -86,6 +86,19 @@ export default async function Dashboard() {
       'Unable to load your publishing workspace.'
     );
   }
+
+  // Support counts are scoped to the authenticated author.
+  // A support query failure must not disable the publishing workspace.
+  const [activeSupport, awaitingSupport] = await Promise.all([
+    db.from('support_tickets')
+      .select('id', { count: 'exact', head: true })
+      .eq('author_id', user.id)
+      .in('status', ['open', 'in_progress', 'awaiting_author']),
+    db.from('support_tickets')
+      .select('id', { count: 'exact', head: true })
+      .eq('author_id', user.id)
+      .eq('status', 'awaiting_author'),
+  ]);
 
   const projectIds = (projects || []).map(
     (project) => project.id
@@ -186,6 +199,44 @@ export default async function Dashboard() {
           </p>
         </div>
       </div>
+
+      {/* AUTHOR SUPPORT CENTRE */}
+      <section aria-labelledby="author-support-heading" className="mt-8 rounded-2xl bg-[#10243c] p-6 text-white shadow-sm sm:p-8">
+        <div className="flex flex-wrap items-center gap-4">
+          <div className="flex h-14 w-14 shrink-0 items-center justify-center rounded-xl border border-white/15 bg-white/10">
+            <Headset aria-hidden="true" className="h-7 w-7 text-[#d4b477]" />
+          </div>
+          <div>
+            <p className="text-xs font-semibold uppercase tracking-widest text-[#d4b477]">Dedicated author assistance</p>
+            <h2 id="author-support-heading" className="mt-1 text-2xl font-semibold">Legavora Support Centre</h2>
+          </div>
+        </div>
+        <p className="mt-4 max-w-2xl text-sm leading-relaxed text-slate-300">
+          Get professional assistance, manage your support requests and communicate directly with our team.
+        </p>
+        <div className="mt-5 grid gap-3 sm:grid-cols-2">
+          <div className="rounded-xl border border-white/10 bg-white/5 p-4">
+            <div className="flex items-center gap-2 text-sm text-slate-300">
+              <Ticket aria-hidden="true" className="h-4 w-4 text-[#d4b477]" /> Active support tickets
+            </div>
+            <p className="mt-2 text-2xl font-semibold">{activeSupport.error || activeSupport.count === null ? 'Unavailable' : activeSupport.count}</p>
+          </div>
+          <div className="rounded-xl border border-white/10 bg-white/5 p-4">
+            <div className="flex items-center gap-2 text-sm text-slate-300">
+              <MessageCircle aria-hidden="true" className="h-4 w-4 text-[#d4b477]" /> Awaiting your response
+            </div>
+            <p className="mt-2 text-2xl font-semibold">{awaitingSupport.error || awaitingSupport.count === null ? 'Unavailable' : awaitingSupport.count}</p>
+          </div>
+        </div>
+        <div className="mt-6 flex flex-wrap gap-3">
+          <Link href="/dashboard/support" className="inline-flex items-center justify-center gap-2 rounded-lg bg-[#d4b477] px-5 py-3 text-sm font-semibold text-[#10243c] hover:bg-[#e4c88e]">
+            Open Support Centre <ArrowRight aria-hidden="true" className="h-4 w-4" />
+          </Link>
+          <Link href="/dashboard/support/new" className="inline-flex items-center justify-center gap-2 rounded-lg border border-slate-500 px-5 py-3 text-sm font-semibold text-white hover:bg-white/10">
+            <Plus aria-hidden="true" className="h-4 w-4" /> Create support ticket
+          </Link>
+        </div>
+      </section>
 
       <div className="flex justify-between items-center mt-12">
         <h2 className="heading text-3xl">
@@ -481,6 +532,10 @@ export default async function Dashboard() {
             arrangements or financial documents,
             please contact our support team.
           </p>
+
+          <Link href="/dashboard/support/new" className="block text-sm font-semibold underline">
+            Create a financial support request
+          </Link>
 
           <a
             href="mailto:hello@legavora.com"
