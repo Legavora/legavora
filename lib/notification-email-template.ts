@@ -197,6 +197,7 @@ export function buildNotificationEmail(
     .replace(/\r\n|\r|\n/g, '<br>');
 
   const safeActionUrl = escapeHtml(actionUrl);
+
   const safePreferencesUrl =
     escapeHtml(preferencesUrl);
 
@@ -205,7 +206,6 @@ export function buildNotificationEmail(
 
   const safeLogoUrl = escapeHtml(logoUrl);
   const safeCompany = escapeHtml(BRAND.company);
-  const safeTagline = escapeHtml(BRAND.tagline);
   const safeWebsite = escapeHtml(BRAND.website);
 
   const subject = `${title} | Legavora`;
@@ -225,21 +225,39 @@ export function buildNotificationEmail(
   <title>${safeTitle}</title>
 
   <style>
-    @media only screen and (max-width: 480px) {
-      .letterhead {
-        padding: 24px 16px !important;
+    @media only screen and (max-width:480px) {
+      .outer-padding {
+        padding:12px 8px !important;
       }
 
-      .email-content {
-        padding: 28px 20px !important;
+      .letterhead {
+        padding:14px 16px !important;
       }
 
       .company-logo {
-        max-width: 220px !important;
+        width:120px !important;
+        max-width:120px !important;
+      }
+
+      .logo-cell {
+        width:120px !important;
+      }
+
+      .contact-cell {
+        font-size:10px !important;
+        padding-left:10px !important;
+      }
+
+      .email-content {
+        padding:24px 20px !important;
       }
 
       .email-title {
-        font-size: 23px !important;
+        font-size:21px !important;
+      }
+
+      .email-footer {
+        padding:18px 16px !important;
       }
     }
   </style>
@@ -251,6 +269,7 @@ export function buildNotificationEmail(
   background:${BRAND.background};
   font-family:Arial,Helvetica,sans-serif;
   color:${BRAND.text};
+  -webkit-text-size-adjust:100%;
 ">
 
 <table
@@ -262,7 +281,11 @@ export function buildNotificationEmail(
   bgcolor="${BRAND.background}"
 >
 <tr>
-<td align="center" style="padding:24px 12px;">
+<td
+  class="outer-padding"
+  align="center"
+  style="padding:20px 12px;"
+>
 
 <table
   role="presentation"
@@ -272,20 +295,20 @@ export function buildNotificationEmail(
   border="0"
   bgcolor="#ffffff"
   style="
-    max-width:620px;
+    max-width:600px;
     background:#ffffff;
     border:1px solid #e4e7ec;
-    border-radius:10px;
+    border-radius:6px;
     overflow:hidden;
   "
 >
 
-<!-- Official corporate letterhead -->
+<!-- Compact corporate letterhead -->
 
 <tr>
 <td
   bgcolor="${BRAND.navy}"
-  height="7"
+  height="4"
   style="font-size:0;line-height:0;"
 >&nbsp;</td>
 </tr>
@@ -293,9 +316,25 @@ export function buildNotificationEmail(
 <tr>
 <td
   class="letterhead"
-  align="center"
   bgcolor="#ffffff"
-  style="padding:32px 24px 26px;"
+  style="padding:16px 24px;"
+>
+
+<table
+  role="presentation"
+  width="100%"
+  cellspacing="0"
+  cellpadding="0"
+  border="0"
+>
+<tr>
+
+<td
+  class="logo-cell"
+  width="150"
+  align="left"
+  valign="middle"
+  style="width:150px;"
 >
 
   <a
@@ -305,71 +344,62 @@ export function buildNotificationEmail(
     <img
       class="company-logo"
       src="${safeLogoUrl}"
-      alt="Legavora Global Services Ltd"
-      width="260"
+      alt="${safeCompany}"
+      width="150"
       border="0"
       style="
         display:block;
-        width:260px;
+        width:150px;
         max-width:100%;
         height:auto;
-        margin:0 auto 18px;
         color:${BRAND.navy};
-        font-size:20px;
+        font-size:12px;
         font-weight:bold;
       "
     >
   </a>
 
-  <div style="
-    font-size:17px;
-    font-weight:bold;
-    line-height:1.5;
-    letter-spacing:1px;
-    color:${BRAND.navy};
-    text-transform:uppercase;
-  ">
-    ${safeCompany}
-  </div>
+</td>
 
-  <div style="
-    margin-top:7px;
-    font-size:12px;
-    line-height:1.6;
-    letter-spacing:0.5px;
-    color:#80652f;
-  ">
-    ${safeTagline}
-  </div>
-
-  <div style="
-    margin-top:14px;
-    font-size:12px;
-    line-height:1.7;
+<td
+  class="contact-cell"
+  align="right"
+  valign="middle"
+  style="
+    padding-left:16px;
+    font-size:11px;
+    line-height:1.8;
     color:#667085;
-  ">
-    <a
-      href="mailto:${BRAND.replyTo}"
-      style="
-        color:${BRAND.navy};
-        text-decoration:none;
-      "
-    >
-      ${BRAND.replyTo}
-    </a>
+    overflow-wrap:anywhere;
+  "
+>
 
-    &nbsp;&middot;&nbsp;
+  <a
+    href="mailto:${BRAND.replyTo}"
+    style="
+      color:${BRAND.navy};
+      text-decoration:none;
+    "
+  >
+    ${BRAND.replyTo}
+  </a>
 
-    <a
-      href="${safeWebsite}"
-      style="
-        color:${BRAND.navy};
-        text-decoration:none;
-      "
-    >
-      legavora.com
-    </a>
-  </div>
+  <br>
+
+  <a
+    href="${safeWebsite}"
+    style="
+      color:${BRAND.navy};
+      text-decoration:none;
+    "
+  >
+    www.legavora.com
+  </a>
+
+</td>
+
+</tr>
+</table>
 
 </td>
 </tr>
@@ -377,7 +407,7 @@ export function buildNotificationEmail(
 <tr>
 <td
   bgcolor="${BRAND.gold}"
-  height="4"
+  height="3"
   style="font-size:0;line-height:0;"
 >&nbsp;</td>
 </tr>
@@ -388,16 +418,16 @@ export function buildNotificationEmail(
 <td
   class="email-content"
   bgcolor="#ffffff"
-  style="padding:36px 32px;"
+  style="padding:28px 30px;"
 >
 
   <div style="
-    font-size:12px;
+    font-size:11px;
     font-weight:bold;
     letter-spacing:1px;
     text-transform:uppercase;
     color:#80652f;
-    margin-bottom:14px;
+    margin-bottom:12px;
   ">
     ${safeCategory}
   </div>
@@ -409,10 +439,10 @@ export function buildNotificationEmail(
         color:#92400e;
         background:#fffbeb;
         border:1px solid #fde68a;
-        border-radius:6px;
-        padding:10px 14px;
-        font-size:13px;
-        margin-bottom:18px;
+        border-radius:4px;
+        padding:10px 12px;
+        font-size:12px;
+        margin-bottom:16px;
       ">
         Important update
       </div>
@@ -423,27 +453,27 @@ export function buildNotificationEmail(
   <h1
     class="email-title"
     style="
-      font-size:26px;
-      line-height:1.35;
+      font-size:23px;
+      line-height:1.4;
       color:${BRAND.navy};
-      margin:0 0 24px;
+      margin:0 0 20px;
     "
   >
     ${safeTitle}
   </h1>
 
   <p style="
-    font-size:15px;
-    line-height:1.8;
-    margin:0 0 18px;
+    font-size:14px;
+    line-height:1.75;
+    margin:0 0 16px;
   ">
     Hello ${safeName},
   </p>
 
   <p style="
-    font-size:15px;
-    line-height:1.8;
-    margin:0 0 24px;
+    font-size:14px;
+    line-height:1.75;
+    margin:0 0 20px;
     overflow-wrap:anywhere;
   ">
     ${safeMessage}
@@ -455,28 +485,28 @@ export function buildNotificationEmail(
     cellspacing="0"
     cellpadding="0"
     border="0"
+    bgcolor="#f8f9fb"
     style="
-      background:#f8f9fb;
       border:1px solid #e4e7ec;
-      border-left:4px solid ${BRAND.gold};
-      border-radius:6px;
-      margin-bottom:28px;
+      border-left:3px solid ${BRAND.gold};
+      border-radius:4px;
+      margin-bottom:20px;
     "
   >
     <tr>
-      <td style="padding:18px;">
+      <td style="padding:12px 14px;">
 
         <div style="
-          font-size:14px;
+          font-size:13px;
           font-weight:bold;
           color:${BRAND.navy};
-          margin-bottom:8px;
+          margin-bottom:5px;
         ">
           Your Legavora workspace
         </div>
 
         <div style="
-          font-size:13px;
+          font-size:12px;
           line-height:1.7;
           color:#475467;
         ">
@@ -493,21 +523,20 @@ export function buildNotificationEmail(
     cellspacing="0"
     cellpadding="0"
     border="0"
-    align="center"
-    style="margin:0 auto 30px;"
+    style="margin:0 0 24px;"
   >
     <tr>
       <td
         bgcolor="${BRAND.navy}"
-        style="border-radius:6px;"
+        style="border-radius:5px;"
       >
         <a
           href="${safeActionUrl}"
           style="
             display:inline-block;
-            padding:16px 28px;
+            padding:13px 22px;
             color:#ffffff;
-            font-size:14px;
+            font-size:13px;
             font-weight:bold;
             text-decoration:none;
           "
@@ -520,7 +549,7 @@ export function buildNotificationEmail(
 
   <p style="
     font-size:14px;
-    line-height:1.8;
+    line-height:1.7;
     margin:0;
   ">
     Kind regards,<br>
@@ -529,54 +558,46 @@ export function buildNotificationEmail(
       The Legavora Team
     </strong>
 
-    <br>
-
-    <span style="color:#667085;">
-      ${safeCompany}
-    </span>
   </p>
 
 </td>
 </tr>
 
-<!-- Corporate footer -->
+<!-- Compact corporate footer -->
 
 <tr>
 <td
   bgcolor="${BRAND.gold}"
-  height="3"
+  height="2"
   style="font-size:0;line-height:0;"
 >&nbsp;</td>
 </tr>
 
 <tr>
 <td
+  class="email-footer"
   align="center"
   bgcolor="#f8f9fb"
   style="
-    padding:28px 20px;
-    font-size:12px;
-    line-height:1.8;
+    padding:20px 24px;
+    font-size:11px;
+    line-height:1.7;
     color:#667085;
   "
 >
 
   <strong style="
     color:${BRAND.navy};
-    font-size:14px;
+    font-size:12px;
   ">
     ${safeCompany}
   </strong>
 
   <br>
 
-  ${safeTagline}
-
-  <br>
-
   Registered Company &middot; ${BRAND.registration}
 
-  <p style="margin:12px 0;">
+  <p style="margin:10px 0;">
 
     <a
       href="mailto:${BRAND.replyTo}"
@@ -585,18 +606,18 @@ export function buildNotificationEmail(
       ${BRAND.replyTo}
     </a>
 
-    <br>
+    &nbsp;&middot;&nbsp;
 
     <a
       href="${safeWebsite}"
       style="color:${BRAND.navy};"
     >
-      www.legavora.com
+      legavora.com
     </a>
 
   </p>
 
-  <p style="margin:16px 0;">
+  <p style="margin:10px 0;">
     This is an automated notification relating
     to your Legavora account or services.
   </p>
@@ -611,7 +632,7 @@ export function buildNotificationEmail(
     Manage Email Preferences
   </a>
 
-  <p style="margin:16px 0 0;">
+  <p style="margin:10px 0 0;">
     &copy; ${year} ${safeCompany}.
     All rights reserved.
   </p>
@@ -622,7 +643,7 @@ export function buildNotificationEmail(
 <tr>
 <td
   bgcolor="${BRAND.navy}"
-  height="7"
+  height="4"
   style="font-size:0;line-height:0;"
 >&nbsp;</td>
 </tr>
