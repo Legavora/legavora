@@ -124,7 +124,15 @@ export default async function Dashboard() {
   return (
     <div className="max-w-7xl mx-auto px-5 py-14">
       <div className="flex justify-between flex-wrap gap-4 items-center">
-        <div>
+        <div className="flex flex-wrap items-center gap-5 sm:gap-7">
+          <Link href="/" aria-label="Legavora homepage" className="shrink-0">
+            <img
+              src="/legavora-logo.png"
+              alt="Legavora Global Services Ltd"
+              className="h-20 w-auto max-w-[140px] object-contain sm:h-24 sm:max-w-[170px]"
+            />
+          </Link>
+          <div className="min-w-0">
           <p className="eyebrow">AUTHOR PORTAL</p>
 
           <h1 className="heading text-4xl mt-2">
@@ -134,6 +142,7 @@ export default async function Dashboard() {
           <p className="text-slate-600 mt-2">
             {user.email}
           </p>
+          </div>
         </div>
 
         <div className="flex flex-wrap items-center gap-3">
