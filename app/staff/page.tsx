@@ -141,23 +141,32 @@ export default async function StaffDashboard() {
 
   return (
     <main className="max-w-7xl mx-auto px-5 py-14">
-      <div className="flex flex-wrap items-start justify-between gap-5">
-        <div>
-          <p className="eyebrow">
-            LEGAVORA TEAM WORKSPACE
-          </p>
+      <div className="flex flex-wrap items-center justify-between gap-6">
+        <div className="flex min-w-0 flex-wrap items-center gap-5 sm:gap-7">
+          <Link href="/" aria-label="Legavora homepage" className="shrink-0">
+            <img
+              src="/legavora-logo.png"
+              alt="Legavora Global Services Ltd"
+              className="h-20 w-auto max-w-[140px] object-contain sm:h-24 sm:max-w-[170px]"
+            />
+          </Link>
+          <div className="min-w-0">
+            <p className="eyebrow">
+              LEGAVORA TEAM WORKSPACE
+            </p>
 
-          <h1 className="heading text-4xl mt-3">
-            Publishing Staff Dashboard
-          </h1>
+            <h1 className="heading text-4xl mt-3">
+              Publishing Staff Dashboard
+            </h1>
 
-          <p className="text-slate-600 mt-3">
-            Welcome, {displayName}.
-          </p>
+            <p className="text-slate-600 mt-3">
+              Welcome, {displayName}.
+            </p>
 
-          <p className="text-sm text-slate-600 mt-2">
-            Your role: {roleLabel(staffRole)}
-          </p>
+            <p className="text-sm text-slate-600 mt-2">
+              Your role: {roleLabel(staffRole)}
+            </p>
+          </div>
         </div>
 
         <div className="flex flex-wrap items-center gap-3">
