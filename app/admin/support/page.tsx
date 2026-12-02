@@ -2,7 +2,8 @@ import Link from 'next/link';
 import { redirect } from 'next/navigation';
 import { ArrowLeft, Headset, ShieldCheck } from 'lucide-react';
 import { currentUser } from '@/lib/supabase';
-import { SUPPORT_CATEGORY_LABELS, SUPPORT_PRIORITY_LABELS, MANAGEMENT_SUPPORT_STATUS_LABELS, formatSupportDate, type SupportTicket } from '@/lib/support';
+import { type SupportTicket } from '@/lib/support';
+import ManagementSupportQueue from '@/components/ManagementSupportQueue';
 
 export const dynamic = 'force-dynamic';
 export const metadata = { title: 'Management Support Centre | Legavora' };
@@ -22,6 +23,16 @@ export default async function ManagementSupportPage() {
     db.from('support_tickets').select('id', { count: 'exact', head: true }).in('status', active).is('first_response_at', null),
   ]);
   const tickets = (ticketsResult.data ?? []) as SupportTicket[];
+  const authorIds = [...new Set(tickets.map(t => t.author_id))];
+  const projectIds = [...new Set(tickets.flatMap(t => t.project_id ? [t.project_id] : []))];
+  const [authorsResult, projectsResult, staffResult] = await Promise.all([
+    authorIds.length ? db.from('profiles').select('id,full_name').in('id', authorIds) : Promise.resolve({ data: [], error: null }),
+    projectIds.length ? db.from('projects').select('id,title').in('id', projectIds) : Promise.resolve({ data: [], error: null }),
+    db.from('profiles').select('id,full_name').in('role', ['admin', 'manager']).order('full_name').limit(1000),
+  ]);
+  const authors = (authorsResult.data ?? []).map(a => ({ id: a.id, name: a.full_name?.trim() || 'Registered author' }));
+  const projects = (projectsResult.data ?? []).map(p => ({ id: p.id, name: p.title?.trim() || 'Related project' }));
+  const staff = (staffResult.data ?? []).map(s => ({ id: s.id, name: s.full_name?.trim() || 'Management personnel' }));
   const metrics = [
     { label: 'Active tickets', result: activeResult },
     { label: 'Unassigned active tickets', result: unassignedResult },
@@ -44,18 +55,14 @@ export default async function ManagementSupportPage() {
         <section aria-label="Support statistics" className="mt-6 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
           {metrics.map(({label, result}) => <div key={label} className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm"><p className="text-sm text-slate-600">{label}</p><p className="mt-3 text-2xl font-semibold text-[#10243c]">{result.error ? 'Unavailable' : result.count ?? 0}</p></div>)}
         </section>
-        <section className="mt-6 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-7">
-          <h2 className="text-xl font-semibold text-[#10243c]">Support ticket queue</h2>
-          <p className="mt-2 text-sm text-slate-600">Recent author support requests, ordered by last activity.</p>
-          {ticketsResult.error ? <p role="alert" className="mt-6 rounded-lg bg-red-50 p-4 text-sm text-red-700">Unable to load support tickets. Please refresh the page.</p> : tickets.length === 0 ? <p className="mt-6 rounded-lg bg-slate-50 p-6 text-sm text-slate-600">No support tickets found.</p> : <div className="mt-6 grid gap-4">
-            {tickets.map(ticket => <article key={ticket.id} className="min-w-0 rounded-xl border border-slate-200 p-5">
-              <div className="flex flex-wrap items-start justify-between gap-3"><div className="min-w-0"><p className="text-xs font-semibold text-slate-500">{ticket.ticket_number}</p><h3 className="mt-2 break-words font-semibold text-[#10243c]">{ticket.subject}</h3></div><span className="rounded-full bg-slate-100 px-3 py-1 text-xs font-medium text-slate-700">{MANAGEMENT_SUPPORT_STATUS_LABELS[ticket.status]}</span></div>
-              <div className="mt-4 flex flex-wrap gap-2 text-xs"><span className="rounded-full bg-slate-100 px-3 py-1">{SUPPORT_CATEGORY_LABELS[ticket.category]}</span><span className="rounded-full bg-blue-50 px-3 py-1 text-blue-700">{SUPPORT_PRIORITY_LABELS[ticket.priority]} priority</span><span className="rounded-full bg-slate-100 px-3 py-1">{ticket.assigned_to ? 'Assigned' : 'Unassigned'}</span>{ticket.is_escalated && <span className="rounded-full bg-red-50 px-3 py-1 text-red-700">Escalated</span>}</div>
-              <p className="mt-4 text-xs text-slate-500">Last activity: {formatSupportDate(ticket.last_activity_at)}</p>
-            </article>)}
-          </div>}
-          <p className="mt-5 text-xs text-slate-500">Showing up to 100 recent tickets. Statistics cover all accessible tickets. Ticket actions and detailed conversations will be added in the next development stages.</p>
-        </section>
+        {ticketsResult.error ? (
+          <p role="alert" className="mt-6 rounded-xl border border-red-200 bg-red-50 p-5 text-sm text-red-700">Unable to load support tickets. Please refresh the page.</p>
+        ) : (
+          <>
+            {(authorsResult.error || projectsResult.error || staffResult.error) && <p role="alert" className="mt-6 rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">Some author, project or management names could not be loaded. Name searches and assignment filters may be incomplete. Please refresh the queue.</p>}
+            <ManagementSupportQueue tickets={tickets} authors={authors} projects={projects} staff={staff} currentUserId={user.id} />
+          </>
+        )}
         <p className="mt-8 text-center text-xs text-slate-500">Legavora Global Services Ltd · Management Support Centre</p>
       </div>
     </main>
