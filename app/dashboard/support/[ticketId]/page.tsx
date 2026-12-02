@@ -307,40 +307,29 @@ export default async function SupportTicketPage({
 
         <section className="overflow-hidden rounded-2xl bg-[#10243c] p-6 text-white shadow-sm sm:p-10">
 
-          <div className="flex flex-wrap items-start justify-between gap-5">
-
-            <div className="flex min-w-0 flex-1 items-start gap-4">
-
-              <div className="flex h-14 w-14 shrink-0 items-center justify-center rounded-xl border border-white/15 bg-white/10">
-
-                <Headset className="h-7 w-7 text-[#d4b477]" />
-
-              </div>
-
-              <div className="min-w-0">
-
-                <p className="text-xs font-semibold uppercase tracking-widest text-[#d4b477]">
-                  Support ticket
-                </p>
-
-                <p className="mt-1 text-sm font-medium text-slate-300">
-                  {ticket.ticket_number}
-                </p>
-
-                <h1 className="mt-3 break-words text-2xl font-semibold leading-tight sm:text-3xl [overflow-wrap:anywhere]">
-                  {ticket.subject}
-                </h1>
-
-              </div>
-
+          <div className="grid grid-cols-[auto_minmax(0,1fr)] items-start gap-x-4 gap-y-4 sm:grid-cols-[auto_minmax(0,1fr)_auto]">
+            <div className="flex h-14 w-14 shrink-0 items-center justify-center rounded-xl border border-white/15 bg-white/10 sm:row-span-2">
+              <Headset className="h-7 w-7 text-[#d4b477]" />
             </div>
 
+            <div className="min-w-0 self-center">
+              <p className="text-xs font-semibold uppercase tracking-widest text-[#d4b477]">
+                Support ticket
+              </p>
+              <p className="mt-1 break-words text-sm font-medium text-slate-300">
+                {ticket.ticket_number}
+              </p>
+            </div>
+
+            <h1 className="col-span-2 min-w-0 break-words text-2xl font-semibold leading-tight [overflow-wrap:anywhere] sm:col-span-1 sm:col-start-2 sm:row-start-2 sm:text-3xl">
+              {ticket.subject}
+            </h1>
+
             <span
-              className={`rounded-full border px-4 py-2 text-xs font-semibold ${SUPPORT_STATUS_STYLES[ticket.status]}`}
+              className={`col-span-2 w-fit max-w-full break-words rounded-full border px-4 py-2 text-xs font-semibold sm:col-span-1 sm:col-start-3 sm:row-start-1 ${SUPPORT_STATUS_STYLES[ticket.status]}`}
             >
               {SUPPORT_STATUS_LABELS[ticket.status]}
             </span>
-
           </div>
 
           <div className="mt-6 flex flex-wrap items-center gap-3">
