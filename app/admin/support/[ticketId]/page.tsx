@@ -1,4 +1,3 @@
-
 import Link from 'next/link';
 import { redirect, notFound } from 'next/navigation';
 import {
@@ -14,6 +13,7 @@ import {
   History,
 } from 'lucide-react';
 import { currentUser } from '@/lib/supabase';
+import ManagementSupportReply from '@/components/ManagementSupportReply';
 import {
   SUPPORT_CATEGORY_LABELS,
   SUPPORT_PRIORITY_LABELS,
@@ -401,15 +401,10 @@ export default async function ManagementSupportTicketPage({
 
               </div>
 
-              <div className="border-t border-slate-200 bg-slate-50 p-5 sm:p-7">
-                <h3 className="font-semibold text-[#10243c]">
-                  Management communication
-                </h3>
-
-                <p className="mt-2 text-sm leading-relaxed text-slate-600">
-                  Official responses and confidential internal note controls will be enabled in the next development stage.
-                </p>
-              </div>
+              <ManagementSupportReply
+                ticketId={ticket.id}
+                status={ticket.status}
+              />
 
             </section>
 
