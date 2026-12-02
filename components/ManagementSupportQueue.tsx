@@ -1,7 +1,8 @@
 'use client';
 
 import { useMemo, useState } from 'react';
-import { Search, RefreshCw, Ticket, AlertTriangle, Clock, User, FolderOpen } from 'lucide-react';
+import Link from 'next/link';
+import { Search, RefreshCw, Ticket, AlertTriangle, Clock, User, FolderOpen, ArrowRight } from 'lucide-react';
 import { useRouter } from 'next/navigation';
 import {
   SUPPORT_CATEGORIES, SUPPORT_PRIORITIES, SUPPORT_STATUSES,
@@ -84,10 +85,15 @@ export default function ManagementSupportQueue({ tickets, authors, projects, sta
             <div className="mt-3 flex flex-wrap gap-2 text-xs"><span className="rounded-full bg-slate-100 px-3 py-1 text-slate-700">{SUPPORT_CATEGORY_LABELS[t.category]}</span><span className={`rounded-full px-3 py-1 ${SUPPORT_PRIORITY_STYLES[t.priority]}`}>{SUPPORT_PRIORITY_LABELS[t.priority]} priority</span>{t.is_escalated && <span className="inline-flex items-center gap-1 rounded-full bg-red-50 px-3 py-1 text-red-700"><AlertTriangle size={13}/> Escalated</span>}{isActiveSupportTicket(t.status) && !t.first_response_at && <span className="rounded-full bg-amber-50 px-3 py-1 text-amber-800">Awaiting first response</span>}</div>
             <div className="mt-4 grid gap-3 text-sm text-slate-600 sm:grid-cols-2"><p className="flex min-w-0 items-start gap-2"><User size={16} className="mt-0.5 shrink-0"/><span className="break-words">Author: {authorNames.get(t.author_id) ?? 'Registered author'}</span></p><p className="flex min-w-0 items-start gap-2"><FolderOpen size={16} className="mt-0.5 shrink-0"/><span className="break-words">Project: {t.project_id ? projectNames.get(t.project_id) ?? 'Related project' : 'No specific project'}</span></p><p className="break-words">Assigned to: {t.assigned_to ? staffNames.get(t.assigned_to) ?? 'Management personnel' : 'Unassigned'}</p><p className="flex items-start gap-2"><Clock size={16} className="mt-0.5 shrink-0"/> Last activity: {formatSupportDate(t.last_activity_at)}</p></div>
             <p className="mt-4 line-clamp-2 whitespace-pre-wrap break-words text-sm text-slate-600">{t.description}</p>
+            <div className="mt-5 border-t border-slate-200 pt-4">
+              <Link href={`/admin/support/${t.id}`} aria-label={`Manage ticket ${t.ticket_number}`} className="inline-flex items-center gap-2 rounded-lg bg-[#10243c] px-4 py-3 text-sm font-semibold text-white hover:bg-[#1c3855] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#b89a5e]">
+                Manage ticket <ArrowRight size={16} aria-hidden="true" />
+              </Link>
+            </div>
           </article>
         ))}
       </div>
-      <p className="border-t border-slate-200 p-5 text-xs text-slate-500 sm:px-7">Search and filters apply to the latest 100 loaded tickets. Detailed ticket actions will be enabled when the management conversation route is available.</p>
+      <p className="border-t border-slate-200 p-5 text-xs text-slate-500 sm:px-7">Search and filters apply to the latest 100 loaded tickets. Open a ticket to review its conversation and activity history.</p>
     </section>
   );
 }
