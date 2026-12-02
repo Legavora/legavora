@@ -196,6 +196,9 @@ export default async function Admin() {
         <Link href="/admin/authors" className="btn">
           Manage Authors
         </Link>
+        <Link href="/admin/support" className="btn">
+          Support Centre
+        </Link>
         {profile.role === 'admin' && (
           <Link href="/admin/staff" className="btn">
             Manage Staff
