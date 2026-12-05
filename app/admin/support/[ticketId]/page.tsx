@@ -17,6 +17,7 @@ import ManagementSupportReply from '@/components/ManagementSupportReply';
 import ManagementSupportAssignment from '@/components/ManagementSupportAssignment';
 import ManagementSupportClassification from '@/components/ManagementSupportClassification';
 import ManagementSupportEscalation from '@/components/ManagementSupportEscalation';
+import ManagementSupportStatus from '@/components/ManagementSupportStatus';
 import {
   SUPPORT_CATEGORY_LABELS,
   SUPPORT_PRIORITY_LABELS,
@@ -498,6 +499,13 @@ export default async function ManagementSupportTicketPage({
               status={ticket.status}
               isEscalated={ticket.is_escalated}
               escalatedAt={ticket.escalated_at}
+            />
+
+            <ManagementSupportStatus
+              key={`${ticket.id}:${ticket.status}:${ticket.is_escalated}`}
+              ticketId={ticket.id}
+              status={ticket.status}
+              isEscalated={ticket.is_escalated}
             />
 
             <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
