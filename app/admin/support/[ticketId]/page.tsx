@@ -3,6 +3,11 @@
 
 
 
+
+
+
+
+
 import Link from 'next/link';
 import { redirect, notFound } from 'next/navigation';
 import {
@@ -483,7 +488,7 @@ export default async function ManagementSupportTicketPage({
                 status={ticket.status}
                 assignedTo={ticket.assigned_to}
                 currentUserId={user.id}
-                managementMembers={managementMembers}
+                members={managementMembers}
               />
             )}
 
