@@ -16,6 +16,7 @@ import { currentUser } from '@/lib/supabase';
 import ManagementSupportReply from '@/components/ManagementSupportReply';
 import ManagementSupportAssignment from '@/components/ManagementSupportAssignment';
 import ManagementSupportClassification from '@/components/ManagementSupportClassification';
+import ManagementSupportEscalation from '@/components/ManagementSupportEscalation';
 import {
   SUPPORT_CATEGORY_LABELS,
   SUPPORT_PRIORITY_LABELS,
@@ -489,6 +490,14 @@ export default async function ManagementSupportTicketPage({
               status={ticket.status}
               category={ticket.category}
               priority={ticket.priority}
+            />
+
+            <ManagementSupportEscalation
+              key={`${ticket.id}:${ticket.status}:${ticket.is_escalated}:${ticket.escalated_at ?? 'none'}`}
+              ticketId={ticket.id}
+              status={ticket.status}
+              isEscalated={ticket.is_escalated}
+              escalatedAt={ticket.escalated_at}
             />
 
             <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
