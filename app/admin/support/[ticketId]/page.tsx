@@ -1,13 +1,3 @@
-
-
-
-
-
-
-
-
-
-
 import Link from 'next/link';
 import { redirect, notFound } from 'next/navigation';
 import {
@@ -25,6 +15,7 @@ import {
 import { currentUser } from '@/lib/supabase';
 import ManagementSupportReply from '@/components/ManagementSupportReply';
 import ManagementSupportAssignment from '@/components/ManagementSupportAssignment';
+import ManagementSupportClassification from '@/components/ManagementSupportClassification';
 import {
   SUPPORT_CATEGORY_LABELS,
   SUPPORT_PRIORITY_LABELS,
@@ -492,6 +483,14 @@ export default async function ManagementSupportTicketPage({
               />
             )}
 
+            <ManagementSupportClassification
+              key={`${ticket.id}:${ticket.status}:${ticket.category}:${ticket.priority}`}
+              ticketId={ticket.id}
+              status={ticket.status}
+              category={ticket.category}
+              priority={ticket.priority}
+            />
+
             <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
 
               <div className="flex items-center gap-3">
@@ -677,7 +676,3 @@ export default async function ManagementSupportTicketPage({
     </main>
   );
 }
-
-
-
-
