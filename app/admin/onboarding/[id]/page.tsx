@@ -4,6 +4,7 @@ import { currentUser } from '@/lib/supabase';
 import { z } from 'zod';
 import AdminOnboardingClarification from '@/components/AdminOnboardingClarification';
 import AdminOnboardingManagement from '@/components/AdminOnboardingManagement';
+import AdminOnboardingAssessment from '@/components/AdminOnboardingAssessment';
 
 export const dynamic = 'force-dynamic';
 
@@ -500,6 +501,49 @@ export default async function OnboardingApplicationPage({
       'Only authorized management can request clarification.';
   }
 
+  // Assessment workspace: prefer the active draft, then the latest record.
+  const currentAssessment = reviewsResult.error
+    ? null
+    : assessments.find((review) => review.status === 'draft') ??
+      assessments[0] ?? null;
+
+  const assessmentManagementEligible =
+    Boolean(application.assigned_to) &&
+    (isAdministrator || application.assigned_to === user.id);
+
+  const unresolvedClarification = clarifications.some(
+    (review) =>
+      review.status === 'draft' ||
+      (review.status === 'released' &&
+        (review.author_decision !== 'clarification_provided' ||
+          !review.author_responded_at ||
+          !review.author_response?.trim()))
+  );
+
+  let assessmentDisabledReason: string | undefined;
+
+  if (reviewsResult.error) {
+    assessmentDisabledReason =
+      'Assessment records could not be loaded. Refresh before continuing.';
+  } else if (!assessmentManagementEligible) {
+    assessmentDisabledReason =
+      'An authorized management assignment is required.';
+  } else if (application.status !== 'under_review') {
+    assessmentDisabledReason =
+      'Assessment operations require an application under review.';
+  } else if (unresolvedClarification) {
+    assessmentDisabledReason =
+      'Resolve outstanding clarification before continuing assessment operations.';
+  }
+
+  const canCreateAssessment =
+    !assessmentDisabledReason && !currentAssessment;
+
+  const canUpdateAssessment =
+    !assessmentDisabledReason && currentAssessment?.status === 'draft';
+
+  const canReleaseAssessment = canUpdateAssessment;
+
   const authorNumber =
     author?.author_number != null
       ? `LG-${author.author_number}`
@@ -910,6 +954,41 @@ export default async function OnboardingApplicationPage({
           canStartReview={canStartReview}
         />
       </section>
+
+      <AdminOnboardingAssessment
+        applicationId={application.id}
+        applicationNumber={application.application_number}
+        applicationStatus={application.status}
+        expectedUpdatedAt={application.updated_at}
+        assignedTo={application.assigned_to}
+        currentUserId={user.id}
+        currentUserRole={isAdministrator ? 'admin' : 'manager'}
+        assessment={currentAssessment ? {
+          id: currentAssessment.id,
+          application_id: currentAssessment.application_id,
+          reviewer_id: currentAssessment.reviewer_id,
+          version_number: currentAssessment.version_number,
+          review_type: currentAssessment.review_type,
+          status: currentAssessment.status,
+          assessment_summary: currentAssessment.assessment_summary,
+          recommended_services: currentAssessment.recommended_services ?? [],
+          recommended_roadmap: currentAssessment.recommended_roadmap,
+          estimated_duration_weeks: currentAssessment.estimated_duration_weeks,
+          estimated_budget_min_cents: currentAssessment.estimated_budget_min_cents == null
+            ? null : Number(currentAssessment.estimated_budget_min_cents),
+          estimated_budget_max_cents: currentAssessment.estimated_budget_max_cents == null
+            ? null : Number(currentAssessment.estimated_budget_max_cents),
+          currency: currentAssessment.currency,
+          created_at: currentAssessment.created_at,
+          updated_at: currentAssessment.updated_at,
+          released_at: currentAssessment.released_at,
+          author_decision: currentAssessment.author_decision,
+        } : null}
+        canCreateAssessment={canCreateAssessment}
+        canUpdateAssessment={canUpdateAssessment}
+        canReleaseAssessment={canReleaseAssessment}
+        disabledReason={assessmentDisabledReason}
+      />
 
       {/* Assessment history */}
 
