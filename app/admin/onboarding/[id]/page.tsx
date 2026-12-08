@@ -3,6 +3,7 @@ import { notFound, redirect } from 'next/navigation';
 import { currentUser } from '@/lib/supabase';
 import { z } from 'zod';
 import AdminOnboardingClarification from '@/components/AdminOnboardingClarification';
+import AdminOnboardingManagement from '@/components/AdminOnboardingManagement';
 
 export const dynamic = 'force-dynamic';
 
@@ -433,6 +434,51 @@ export default async function OnboardingApplicationPage({
       assignee?.full_name || 'Assigned';
   }
 
+  // Only administrators need the management account directory.
+  // Use the authenticated client and retain existing RLS restrictions.
+  const managementAccounts: {
+    id: string;
+    full_name: string | null;
+    role: 'admin' | 'manager';
+  }[] = [];
+  let managementAccountsUnavailable = false;
+
+  if (isAdministrator) {
+    const { data: accounts, error: accountsError } = await db
+      .from('profiles')
+      .select('id,full_name,role')
+      .in('role', ['admin', 'manager'])
+      .order('full_name', { ascending: true });
+
+    if (accountsError) {
+      managementAccountsUnavailable = true;
+      console.error('Management account lookup failed:', {
+        code: accountsError.code,
+      });
+    } else {
+      for (const account of accounts ?? []) {
+        if (account.role === 'admin' || account.role === 'manager') {
+          managementAccounts.push({
+            id: account.id,
+            full_name: account.full_name,
+            role: account.role === 'admin' ? 'admin' : 'manager',
+          });
+        }
+      }
+    }
+  }
+
+  // Conservative UI lifecycle gates; RPCs enforce final eligibility.
+  const canAssign =
+    isAdministrator &&
+    !managementAccountsUnavailable &&
+    ['submitted', 'under_review'].includes(application.status);
+
+  const canStartReview =
+    application.status === 'submitted' &&
+    Boolean(application.assigned_to) &&
+    (isAdministrator || application.assigned_to === user.id);
+
   // UI eligibility is advisory; the RPC enforces authorization
   // and all lifecycle rules using the current database state.
   let clarificationDisabledReason: string | undefined;
@@ -844,15 +890,25 @@ export default async function OnboardingApplicationPage({
           disabledReason={clarificationDisabledReason}
         />
 
-        <div className="rounded-lg border bg-slate-50 p-5 mt-6">
-          <p className="text-sm font-semibold">
-            Additional Management Actions
+        {managementAccountsUnavailable && (
+          <p role="alert" className="text-sm text-red-700 mt-5">
+            Unable to load management accounts. Refresh before assigning this application.
           </p>
-          <p className="text-sm text-slate-600 mt-2">
-            Assignment and review controls are not yet
-            enabled on this page.
-          </p>
-        </div>
+        )}
+
+        <AdminOnboardingManagement
+          key={`${application.id}:${application.updated_at}`}
+          applicationId={application.id}
+          applicationNumber={application.application_number}
+          applicationStatus={application.status}
+          expectedUpdatedAt={application.updated_at}
+          assignedTo={application.assigned_to}
+          currentUserId={user.id}
+          currentUserRole={isAdministrator ? 'admin' : 'manager'}
+          managementAccounts={managementAccounts}
+          canAssign={canAssign}
+          canStartReview={canStartReview}
+        />
       </section>
 
       {/* Assessment history */}
