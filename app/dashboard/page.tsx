@@ -100,6 +100,36 @@ export default async function Dashboard() {
       .eq('status', 'awaiting_author'),
   ]);
 
+  // Onboarding is scoped to the authenticated author. A failed query
+  // must not interrupt access to existing projects or financial records.
+  const onboardingStatuses = [
+    'draft', 'submitted', 'under_review',
+    'clarification_required', 'assessment_completed',
+  ];
+  const [recentApplications, applicationCounts] = await Promise.all([
+    db.from('author_onboarding_applications')
+      .select('id,application_number,book_title,status,updated_at')
+      .eq('author_id', user.id)
+      .order('updated_at', { ascending: false })
+      .order('id', { ascending: false })
+      .limit(5),
+    Promise.all(onboardingStatuses.map((status) =>
+      db.from('author_onboarding_applications')
+        .select('id', { count: 'exact', head: true })
+        .eq('author_id', user.id)
+        .eq('status', status)
+    )),
+  ]);
+
+  const onboardingCountsAvailable = applicationCounts.every(
+    (result) => !result.error && result.count !== null
+  );
+  const onboardingCount = (index: number) =>
+    onboardingCountsAvailable ? applicationCounts[index].count ?? 0 : 'Unavailable';
+  const reviewCount = onboardingCountsAvailable
+    ? (applicationCounts[1].count ?? 0) + (applicationCounts[2].count ?? 0)
+    : 'Unavailable';
+
   const projectIds = (projects || []).map(
     (project) => project.id
   );
@@ -199,6 +229,55 @@ export default async function Dashboard() {
           </p>
         </div>
       </div>
+
+      {/* AUTHOR PUBLISHING APPLICATIONS */}
+      <section aria-labelledby="author-onboarding-heading" className="mt-8 rounded-2xl border border-slate-200 bg-white p-6 shadow-sm sm:p-8">
+        <p className="text-xs font-semibold uppercase tracking-widest text-[#a67c36]">Your publishing journey</p>
+        <h2 id="author-onboarding-heading" className="heading text-3xl mt-2">Publishing Applications</h2>
+        <p className="mt-3 max-w-3xl text-sm leading-relaxed text-slate-600">
+          Follow your publishing applications from preparation through management review and professional assessment.
+        </p>
+        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4 mt-6">
+          {[
+            { label: 'Draft applications', count: onboardingCount(0) },
+            { label: 'Submitted or under review', count: reviewCount },
+            { label: 'Clarification required', count: onboardingCount(3) },
+            { label: 'Awaiting your decision', count: onboardingCount(4) },
+          ].map((item) => (
+            <div key={item.label} className="rounded-xl border border-slate-200 bg-slate-50 p-4">
+              <p className="text-sm text-slate-600">{item.label}</p>
+              <p className="mt-2 text-2xl font-serif text-[#10243c]">{item.count}</p>
+            </div>
+          ))}
+        </div>
+        {!onboardingCountsAvailable && (
+          <p role="status" className="mt-4 text-sm text-amber-800">Application counts are temporarily unavailable.</p>
+        )}
+        <h3 className="mt-7 font-semibold text-[#10243c]">Recent applications</h3>
+        {recentApplications.error ? (
+          <p role="status" className="mt-3 text-sm text-amber-800">Unable to load your applications. Refresh this page to try again.</p>
+        ) : recentApplications.data?.length ? (
+          <div className="mt-4 divide-y rounded-xl border border-slate-200">
+            {recentApplications.data.map((application) => (
+              <article key={application.id} className="flex flex-wrap items-start justify-between gap-4 p-4">
+                <div className="min-w-0">
+                  <p className="text-xs font-semibold text-[#a67c36]">{application.application_number}</p>
+                  <h4 className="mt-1 font-serif text-xl break-words">{application.book_title || 'Untitled application'}</h4>
+                  <p className="mt-2 text-xs text-slate-500">Updated: {formatDate(application.updated_at)}</p>
+                </div>
+                <span className={`rounded-full px-3 py-2 text-xs font-semibold ${
+                  ['clarification_required', 'assessment_completed'].includes(application.status)
+                    ? 'bg-amber-100 text-amber-900'
+                    : 'bg-slate-100 text-slate-700'
+                }`}>{readable(application.status)}</span>
+              </article>
+            ))}
+          </div>
+        ) : (
+          <p className="mt-4 rounded-xl border border-slate-200 p-5 text-sm text-slate-600">No publishing applications have been recorded for your account.</p>
+        )}
+        <p className="mt-5 text-xs text-slate-500">Showing up to five recently updated applications.</p>
+      </section>
 
       {/* AUTHOR SUPPORT CENTRE */}
       <section aria-labelledby="author-support-heading" className="mt-8 rounded-2xl bg-[#10243c] p-6 text-white shadow-sm sm:p-8">
