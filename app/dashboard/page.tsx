@@ -87,6 +87,28 @@ export default async function Dashboard() {
     );
   }
 
+  // Professional profile lookup is scoped to the authenticated author.
+  const { data: professionalProfile, error: professionalProfileError } = await db
+    .from('author_extended_profiles')
+    .select('country_code,preferred_language,publishing_experience,published_books_count,publishing_goals,completed_at')
+    .eq('author_id', user.id)
+    .maybeSingle();
+
+  const profileRequirements = [
+    { label: 'Country', value: professionalProfile?.country_code },
+    { label: 'Preferred language', value: professionalProfile?.preferred_language },
+    { label: 'Publishing experience', value: professionalProfile?.publishing_experience },
+    { label: 'Number of published books', value: professionalProfile?.published_books_count },
+    { label: 'Publishing goals', value: professionalProfile?.publishing_goals },
+  ];
+  const missingProfileRequirements = profileRequirements.filter(({ value }) =>
+    value === null || value === undefined ||
+    (typeof value === 'string' && value.trim().length === 0)
+  );
+  const profilePercentage = (5 - missingProfileRequirements.length) * 20;
+  const professionalProfileComplete = !professionalProfileError &&
+    Boolean(professionalProfile?.completed_at) && missingProfileRequirements.length === 0;
+
   // Support counts are scoped to the authenticated author.
   // A support query failure must not disable the publishing workspace.
   const [activeSupport, awaitingSupport] = await Promise.all([
@@ -229,6 +251,56 @@ export default async function Dashboard() {
           </p>
         </div>
       </div>
+
+      {/* PROFESSIONAL AUTHOR PROFILE */}
+      <section aria-labelledby="professional-profile-heading" className="mt-8 rounded-2xl border border-slate-200 bg-white p-6 shadow-sm sm:p-8">
+        <p className="text-xs font-semibold uppercase tracking-widest text-[#a67c36]">Your professional identity</p>
+        <h2 id="professional-profile-heading" className="heading mt-2 text-3xl">Professional Author Profile</h2>
+        <p className="mt-3 max-w-3xl text-sm leading-relaxed text-slate-600">
+          Share your publishing experience and ambitions so our team can recommend services aligned with your goals.
+        </p>
+        {professionalProfileError ? (
+          <p role="status" className="mt-5 rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
+            Profile completion information is temporarily unavailable. Open your professional profile to try again.
+          </p>
+        ) : (
+          <div className="mt-6 rounded-xl border border-slate-200 bg-slate-50 p-5">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <p className="text-sm text-slate-600">Saved profile completion</p>
+                <p className="mt-2 font-serif text-3xl text-[#10243c]">{profilePercentage}%</p>
+              </div>
+              <span className={`rounded-full px-3 py-2 text-xs font-semibold ${professionalProfileComplete ? 'bg-green-100 text-green-800' : 'bg-amber-100 text-amber-900'}`}>
+                {professionalProfileComplete ? 'Complete' : 'Incomplete'}
+              </span>
+            </div>
+            <div role="progressbar" aria-label="Saved professional profile completion" aria-valuemin={0} aria-valuemax={100} aria-valuenow={profilePercentage} className="mt-4 h-2.5 overflow-hidden rounded-full bg-slate-200">
+              <div className={`h-full rounded-full ${professionalProfileComplete ? 'bg-green-600' : 'bg-[#a67c36]'}`} style={{ width: `${profilePercentage}%` }} />
+            </div>
+            {missingProfileRequirements.length > 0 && (
+              <div className="mt-5">
+                <h3 className="text-sm font-semibold text-[#10243c]">Outstanding requirements</h3>
+                <ul className="mt-3 grid gap-2 sm:grid-cols-2">
+                  {missingProfileRequirements.map(({ label }) => (
+                    <li key={label} className="flex items-center gap-2 text-sm text-slate-600">
+                      <span aria-hidden="true" className="h-2 w-2 shrink-0 rounded-full border border-[#a67c36]" />{label}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+            <p className="mt-5 text-sm leading-6 text-slate-600">
+              {professionalProfileComplete
+                ? 'Your professional profile requirement for publishing application submission is satisfied. Individual applications must still meet their own submission requirements.'
+                : 'Complete and save your mandatory profile information before submitting a publishing application.'}
+            </p>
+          </div>
+        )}
+        <Link href="/dashboard/profile" className="mt-6 inline-flex items-center justify-center gap-2 rounded-lg bg-[#10243c] px-5 py-3 text-sm font-semibold text-white hover:bg-slate-700">
+          {professionalProfileError || professionalProfileComplete ? 'Manage professional profile' : 'Complete your professional profile'}
+          <ArrowRight aria-hidden="true" className="h-4 w-4" />
+        </Link>
+      </section>
 
       {/* AUTHOR PUBLISHING APPLICATIONS */}
       <section aria-labelledby="author-onboarding-heading" className="mt-8 rounded-2xl border border-slate-200 bg-white p-6 shadow-sm sm:p-8">
