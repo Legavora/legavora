@@ -742,6 +742,9 @@ export async function POST(request: Request) {
             'You are not authorized to modify this professional profile.'
           );
 
+        // PT409 is an intentional optimistic concurrency conflict.
+        // Keep 40001 for compatibility with genuine serialization failures.
+        case 'PT409':
         case '40001':
 
           return errorResponse(
