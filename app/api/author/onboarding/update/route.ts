@@ -485,6 +485,7 @@ export async function POST(request: Request) {
             'The application is unavailable.'
           );
 
+        case 'PT409':
         case '40001':
           return errorResponse(
             409,
