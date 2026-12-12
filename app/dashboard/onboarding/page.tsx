@@ -12,6 +12,7 @@ import {
   MessageCircle,
   CheckCircle2,
   AlertCircle,
+  Plus,
 } from 'lucide-react';
 
 export const dynamic = 'force-dynamic';
@@ -99,6 +100,36 @@ function StatusBadge({ status }: { status: string }) {
     >
       {readable(status)}
     </span>
+  );
+}
+
+const lifecycleStages = [
+  'Preparation', 'Submitted', 'Review', 'Assessment', 'Accepted', 'Project',
+];
+
+const lifecyclePosition: Record<string, number> = {
+  draft: 0, submitted: 1, under_review: 2, clarification_required: 2,
+  assessment_completed: 3, author_accepted: 4, converted_to_project: 5,
+};
+
+function ApplicationLifecycle({ status }: { status: string }) {
+  const position = lifecyclePosition[status];
+  if (typeof position !== 'number') return null;
+  return (
+    <div className="mt-6 rounded-xl border border-slate-200 bg-slate-50 p-4">
+      <p className="text-xs font-semibold uppercase tracking-wider text-slate-600">Application lifecycle</p>
+      <ol className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
+        {lifecycleStages.map((stage, index) => (
+          <li key={stage} aria-current={index === position ? 'step' : undefined} className="min-w-0">
+            <div className={`h-1.5 rounded-full ${index <= position ? 'bg-[#a67c36]' : 'bg-slate-200'}`} />
+            <p className={`mt-2 text-xs ${index === position ? 'font-bold text-[#10243c]' : 'text-slate-600'}`}>
+              {stage}{index === position ? ' (current)' : ''}
+            </p>
+          </li>
+        ))}
+      </ol>
+      {status === 'clarification_required' && <p className="mt-3 text-xs text-amber-800">Review is awaiting additional information.</p>}
+    </div>
   );
 }
 
@@ -367,10 +398,18 @@ export default async function AuthorOnboardingPage() {
               publishing roadmap.
             </p>
 
-            <div className="mt-6 inline-flex rounded-lg border border-white/15 bg-white/5 px-4 py-3 text-sm text-slate-300">
-              Online application submission is not yet
-              available through this workspace.
+            <div className="mt-6 flex flex-wrap gap-3">
+              <Link href="/dashboard/onboarding/new" className="inline-flex items-center gap-2 rounded-lg bg-[#d4b477] px-5 py-3 text-sm font-semibold text-[#10243c] hover:bg-amber-200">
+                <Plus aria-hidden="true" className="h-4 w-4" />
+                New Publishing Application
+              </Link>
+              <Link href="/dashboard/profile" className="rounded-lg border border-white/30 px-5 py-3 text-sm font-semibold text-white hover:bg-white/10">
+                Manage Professional Profile
+              </Link>
             </div>
+            <p className="mt-4 text-xs leading-relaxed text-slate-300">
+              Draft creation is available now. Editing and online submission will become available when the application workspace is ready.
+            </p>
           </div>
         </div>
       </section>
@@ -413,6 +452,16 @@ export default async function AuthorOnboardingPage() {
       </section>
 
       {/* Author action notices */}
+
+      {typeof draftApplications === 'number' && draftApplications > 0 && (
+        <section className="mt-8 rounded-xl border border-slate-200 bg-slate-50 p-6">
+          <h2 className="font-semibold text-slate-900">Draft Applications</h2>
+          <p className="mt-2 text-sm leading-relaxed text-slate-600">
+            You have {draftApplications} {draftApplications === 1 ? 'draft application' : 'draft applications'}. Your drafts are saved and have not been submitted. The application editor is not yet available.
+          </p>
+          <a href="#my-applications" className="mt-3 inline-block text-sm font-semibold text-[#10243c] underline">View saved drafts and applications</a>
+        </section>
+      )}
 
       {typeof clarificationRequired === 'number' &&
         clarificationRequired > 0 && (
@@ -536,9 +585,12 @@ export default async function AuthorOnboardingPage() {
             </h3>
 
             <p className="mx-auto mt-3 max-w-lg text-sm leading-relaxed text-slate-600">
-              Your publishing applications will appear
-              here once they have been created.
+              Start by creating a draft for your book. Creating a draft does not require payment or submit it for assessment.
             </p>
+            <Link href="/dashboard/onboarding/new" className="mt-6 inline-flex items-center gap-2 rounded-lg bg-[#10243c] px-5 py-3 text-sm font-semibold text-white hover:bg-slate-800">
+              <Plus aria-hidden="true" className="h-4 w-4" />
+              Create Your First Application
+            </Link>
           </div>
         ) : (
           <>
@@ -578,6 +630,13 @@ export default async function AuthorOnboardingPage() {
                       'Your application status is recorded above.'}
                   </p>
 
+                  <ApplicationLifecycle status={application.status} />
+                  {application.status === 'draft' && (
+                    <p className="mt-4 text-xs text-slate-600">Draft saved. Editing and submission are not yet available.</p>
+                  )}
+                  {(application.status === 'clarification_required' || application.status === 'assessment_completed') && (
+                    <p className="mt-4 text-sm text-slate-600">Online response tools are not yet available. <Link href="/dashboard/support" className="font-semibold underline">Contact support</Link> for assistance.</p>
+                  )}
                   <div className="mt-6 grid grid-cols-1 gap-5 border-t pt-6 sm:grid-cols-2 lg:grid-cols-4">
                     <InformationField
                       label="Genre"
