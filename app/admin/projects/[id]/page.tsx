@@ -175,6 +175,20 @@ export default async function AdminProjectDetails({
     notFound();
   }
 
+  const { data: serviceScope, error: serviceScopeError } = await db
+    .from('project_service_scope')
+    .select('id,service_code,source_type,source_review_id,status,started_at,completed_at')
+    .eq('project_id', id)
+    .order('service_code', { ascending: true });
+
+  const scopedServices = serviceScope ?? [];
+  const completedServices = scopedServices.filter(
+    (service) => service.status === 'completed'
+  ).length;
+  const serviceProgress = scopedServices.length
+    ? Math.round((completedServices / scopedServices.length) * 100)
+    : 0;
+
   const { data: author } = await db
     .from('profiles')
     .select('full_name,author_number')
@@ -415,6 +429,71 @@ export default async function AdminProjectDetails({
           <strong>Created:</strong>{' '}
           {formatDate(project.created_at)}
         </p>
+      </section>
+
+      {/* PROJECT SERVICE SCOPE */}
+      <section className="panel space-y-5">
+        <h2>Project Service Scope</h2>
+        <p className="text-sm text-slate-600">
+          Track registered services and their delivery status. Each service
+          counts equally toward the service completion percentage.
+        </p>
+        {serviceScopeError ? (
+          <p role="alert" className="text-sm text-red-700">
+            Unable to load project services. Completion is unavailable.
+          </p>
+        ) : scopedServices.length === 0 ? (
+          <p className="text-sm text-slate-600">
+            No service scope has been registered for this project.
+            Service completion is not yet available.
+          </p>
+        ) : (
+          <>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div className="rounded-lg border p-4">
+                <p className="text-sm">Registered Services</p>
+                <p className="text-2xl font-semibold">{scopedServices.length}</p>
+              </div>
+              <div className="rounded-lg border p-4">
+                <p className="text-sm">Completed Services</p>
+                <p className="text-2xl font-semibold">{completedServices}</p>
+              </div>
+              <div className="rounded-lg border p-4">
+                <p className="text-sm">Outstanding Services</p>
+                <p className="text-2xl font-semibold">{scopedServices.length - completedServices}</p>
+              </div>
+            </div>
+            <div className="space-y-2">
+              <p className="font-semibold">Service completion: {serviceProgress}%</p>
+              <progress className="w-full" max={100} value={serviceProgress}
+                aria-label="Registered service completion" />
+              <p className="text-xs text-slate-500">
+                This measures completed service records, not effort, task progress or financial completion.
+              </p>
+            </div>
+            <div className="grid gap-3">
+              {scopedServices.map((service) => (
+                <article key={service.id} className="rounded-lg border p-4 space-y-2">
+                  <div className="flex flex-wrap justify-between gap-2">
+                    <h3 className="font-semibold">{format(service.service_code)}</h3>
+                    <span className="text-sm font-semibold">{format(service.status)}</span>
+                  </div>
+                  <p className="text-sm text-slate-600">
+                    Source: {service.source_type === 'accepted_assessment'
+                      ? 'Author-accepted assessment' : 'Management-defined service'}
+                  </p>
+                  {service.source_review_id && (
+                    <p className="text-xs text-slate-500 break-all">
+                      Assessment reference: {service.source_review_id}
+                    </p>
+                  )}
+                  <p className="text-sm">Started: {service.started_at ? formatDate(service.started_at) : 'Not started'}</p>
+                  <p className="text-sm">Completed: {service.completed_at ? formatDate(service.completed_at) : 'Not completed'}</p>
+                </article>
+              ))}
+            </div>
+          </>
+        )}
       </section>
 
       {/* PROJECT STAFF ASSIGNMENTS */}
