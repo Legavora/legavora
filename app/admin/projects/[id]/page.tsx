@@ -18,7 +18,7 @@ export const dynamic = 'force-dynamic';
 
 type Props = {
   params: Promise<{ id: string }>;
-  searchParams: Promise<{ production?: string }>;
+  searchParams: Promise<{ production?: string; verification?: string }>;
 };
 
 type ReviewRecord = {
@@ -139,6 +139,36 @@ async function saveEvidence(formData: FormData): Promise<{ ok: boolean; message:
   return { ok: true, message: 'Evidence saved. Reload the latest project records before making further changes.' };
 }
 
+async function verifyService(formData: FormData) {
+  'use server';
+  const projectId = String(formData.get('project_id') || '');
+  const scopeId = String(formData.get('service_scope_id') || '');
+  const version = String(formData.get('expected_updated_at') || '');
+  const notes = String(formData.get('verification_notes') || '').trim();
+  const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+  if (!uuid.test(projectId)) throw new Error('Invalid project identifier');
+  const destination = `/admin/projects/${projectId}`;
+  if (!uuid.test(scopeId) || !Number.isFinite(Date.parse(version)) || !notes || notes.length > 5000 || formData.get('confirm_verification') !== 'yes') {
+    redirect(`${destination}?verification=invalid#service-verification`);
+  }
+  const { db, user } = await currentUser();
+  if (!user) redirect('/login');
+  const { data: profile, error: profileError } = await db.from('profiles').select('role').eq('id', user.id).single();
+  if (profileError || !profile || !['admin', 'manager'].includes(profile.role)) throw new Error('Management authorization required');
+  const { data, error } = await db.rpc('verify_project_service_completion', {
+    p_project_id: projectId,
+    p_service_scope_id: scopeId,
+    p_expected_updated_at: version,
+    p_verification_notes: notes,
+  });
+  const result = readRecord(data);
+  const outcome = error ? (error.code === 'PT409' || error.code === '40001' ? 'conflict' : 'rejected') :
+    result.id === scopeId && result.project_id === projectId && result.status === 'completed' ? 'saved' : 'unconfirmed';
+  revalidatePath(destination);
+  revalidatePath('/admin');
+  redirect(`${destination}?verification=${outcome}#service-verification`);
+}
+
 function readRecord(value: unknown): Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
     ? value as Record<string, unknown> : {};
@@ -167,7 +197,7 @@ export default async function AdminProjectDetails({
   searchParams,
 }: Props) {
   const { id } = await params;
-  const { production } = await searchParams;
+  const { production, verification } = await searchParams;
   const { db, user } = await currentUser();
 
   if (!user) {
@@ -433,7 +463,7 @@ export default async function AdminProjectDetails({
       p_project_id: id, p_service_scope_id: service.id,
     });
     const value = readRecord(result.data);
-    return { available: !result.error && value.project_id === id && value.service_scope_id === service.id && Array.isArray(value.evidence_details), details: readArray(value.evidence_details) };
+    return { satisfied: value.evidence_requirements_satisfied === true, available: !result.error && value.project_id === id && value.service_scope_id === service.id && Array.isArray(value.evidence_details), details: readArray(value.evidence_details) };
   }));
   const evidenceStatuses = evidenceAssessments.flatMap((result) => result.available ? result.details : []).flatMap((detail) => {
     const record = readRecord(detail);
@@ -664,6 +694,46 @@ export default async function AdminProjectDetails({
           />
         </>
       )}
+
+      {/* FORMAL SERVICE VERIFICATION */}
+      <section id="service-verification" className="panel space-y-5">
+        <h2>Formal Service Verification</h2>
+        <p className="text-sm text-slate-600">Review production task counts and supporting evidence before recording a formal management decision. The database rechecks eligibility when you submit.</p>
+        {verification === 'saved' && <p role="status" className="text-green-700">Service verification recorded successfully.</p>}
+        {verification === 'conflict' && <p role="alert" className="text-red-700">Verification conflicts with current records. Review the refreshed project and requirements before retrying.</p>}
+        {verification === 'invalid' && <p role="alert" className="text-red-700">Complete the verification notes and confirmation.</p>}
+        {verification === 'rejected' && <p role="alert" className="text-red-700">Verification was rejected. Review service status, required tasks and evidence.</p>}
+        {verification === 'unconfirmed' && <p role="alert" className="text-red-700">The operation could not be confirmed. Check the current service record before retrying.</p>}
+        {projectClosed && <p>Completed project: verification is read-only.</p>}
+        {(!assessmentAvailable || evidenceUnavailable) && <p role="alert" className="text-red-700">Required assessment data is unavailable. Verification is disabled.</p>}
+        {!scopedServices.length && <p>No registered services available for verification.</p>}
+        {scopedServices.map((service, index) => {
+          const assessmentRow = readArray(assessment.services).map(readRecord).find((row) => row.service_scope_id === service.id);
+          const evidenceCheck = evidenceAssessments[index];
+          const required = assessmentRow?.required_tasks;
+          const completed = assessmentRow?.completed_tasks;
+          const tasksReady = typeof required === 'number' && required > 0 && completed === required;
+          const evidenceReady = Boolean(evidenceCheck?.available && evidenceCheck.satisfied);
+          const ready = !projectClosed && assessmentAvailable && !evidenceUnavailable && Boolean(project.updated_at) && service.status === 'awaiting_review' && tasksReady && evidenceReady;
+          return <article key={service.id} className="rounded-lg border p-5 space-y-3">
+            <h3 className="font-semibold">{format(service.service_code)}</h3>
+            <p className="text-sm">Recorded status: {format(service.status)}</p>
+            <p className="text-sm">Required tasks completed: {countLabel(completed)} / {countLabel(required)}</p>
+            <p className="text-sm">Supporting evidence: {!evidenceCheck?.available ? 'Assessment unavailable' : evidenceReady ? 'Requirements satisfied' : 'Requirements outstanding'}</p>
+            {assessmentRow?.verification_current === true ? <p className="text-sm text-green-700">Current verification confirmed.</p> : service.status === 'completed' ? <p className="text-sm text-amber-800">Recorded completion is not currently verified. Controlled reopening may be required.</p> : null}
+            {ready ? <form action={verifyService} className="space-y-3" key={`${service.id}-${project.updated_at}`}>
+              <input type="hidden" name="project_id" value={id} />
+              <input type="hidden" name="service_scope_id" value={service.id} />
+              <input type="hidden" name="expected_updated_at" value={project.updated_at} />
+              <label className="block">Management verification notes
+                <textarea name="verification_notes" required maxLength={5000} rows={4} className="w-full" placeholder="Document the work and evidence reviewed." />
+              </label>
+              <label className="flex items-start gap-2"><input type="checkbox" name="confirm_verification" value="yes" required /> <span>I have reviewed the required work and supporting evidence and confirm this service is ready for formal verification.</span></label>
+              <button type="submit" className="btn">Verify Service Completion</button>
+            </form> : <p className="text-sm text-slate-600">{service.status === 'completed' ? 'Already recorded as completed.' : 'Verification requires an open project, awaiting-review status, completed required tasks and satisfied evidence.'}</p>}
+          </article>;
+        })}
+      </section>
 
       {/* PROJECT STAFF ASSIGNMENTS */}
       <ProjectStaffAssignments projectId={id} />
