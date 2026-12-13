@@ -5,6 +5,7 @@ import { currentUser } from '@/lib/supabase';
 import AuthorOnboardingApplicationEditor, { type ApplicationFields, type RequestedService } from '@/components/AuthorOnboardingApplicationEditor';
 
 import AuthorOnboardingClarification from '@/components/AuthorOnboardingClarification';
+import AuthorOnboardingAssessment, { type AuthorAssessment } from '@/components/AuthorOnboardingAssessment';
 
 export const dynamic = 'force-dynamic';
 
@@ -40,11 +41,13 @@ export default async function AuthorApplicationPage({ params, searchParams }: { 
   if (!app) notFound();
   const { mode } = await searchParams;
   const correcting = app.status === 'clarification_required' && mode === 'correct';
-  const [serviceResult, profileResult, clarificationResult] = await Promise.all([
+  const [serviceResult, profileResult, clarificationResult, assessmentResult] = await Promise.all([
     db.from('author_onboarding_services').select('service_code,priority,author_notes').eq('application_id', app.id).order('service_code'),
     db.from('author_extended_profiles').select('completed_at,country_code,preferred_language,publishing_experience,published_books_count,publishing_goals').eq('author_id', user.id).maybeSingle(),
     db.from('author_onboarding_reviews').select('id,clarification_questions,released_at,updated_at,author_decision,status').eq('application_id', app.id).eq('review_type','clarification').eq('status','released').is('author_decision',null).maybeSingle(),
+    db.from('author_onboarding_reviews').select('id,application_id,review_type,status,version_number,assessment_summary,recommended_services,recommended_roadmap,estimated_duration_weeks,estimated_budget_min_cents,estimated_budget_max_cents,currency,released_at,updated_at,author_decision,author_response,author_responded_at').eq('application_id', app.id).eq('review_type','assessment').in('status',['released','superseded']).not('released_at','is',null).order('version_number',{ascending:false}),
   ]);
+  const assessments: AuthorAssessment[] = assessmentResult.error ? [] : (assessmentResult.data ?? []);
   const profile = profileResult.data;
   const profileAvailable = !profileResult.error;
   const profileComplete = profileAvailable && !!profile?.completed_at && !!profile.country_code?.trim() && !!profile.preferred_language?.trim() && !!profile.publishing_experience?.trim() && Number.isInteger(profile.published_books_count) && profile.published_books_count >= 0 && !!profile.publishing_goals?.trim();
@@ -87,8 +90,11 @@ export default async function AuthorApplicationPage({ params, searchParams }: { 
     </section>}
     {app.status === 'clarification_required' && !correcting && <AuthorOnboardingClarification key={`${app.id}:${app.updated_at}:${clarificationResult.data?.updated_at ?? ''}`} applicationId={app.id} applicationNumber={app.application_number} applicationStatus={app.status} expectedUpdatedAt={app.updated_at} clarification={clarificationResult.error ? null : clarificationResult.data} profileComplete={profileComplete} applicationComplete={applicationComplete} dataAvailable={!clarificationResult.error && servicesAvailable && profileAvailable} />}
     {correcting && !clarificationResult.error && clarificationResult.data && <section className="mt-6 rounded-xl border bg-amber-50 p-5"><h2 className="font-semibold">Questions from management</h2><p className="mt-3 whitespace-pre-wrap break-words text-sm">{clarificationResult.data.clarification_questions}</p></section>}
+    {!correcting && assessmentResult.error && <p role="alert" className="mt-6 rounded-lg bg-red-50 p-4 text-sm text-red-800">Assessment information could not be retrieved. Reload the application before making a decision.</p>}
+    {!correcting && !assessmentResult.error && app.status === 'assessment_completed' && !assessments.some(a => a.status === 'released' && a.author_decision === null) && <p role="alert" className="mt-6 rounded-lg bg-amber-50 p-4 text-sm">No assessment awaiting a decision could be verified. Please reload or contact support.</p>}
+    {!correcting && assessments.map(assessment => <AuthorOnboardingAssessment key={`${assessment.id}:${assessment.updated_at}:${app.updated_at}`} applicationId={app.id} applicationNumber={app.application_number} applicationStatus={app.status} expectedUpdatedAt={app.updated_at} assessment={assessment} />)}
     {app.status === 'draft' || correcting ? <AuthorOnboardingApplicationEditor key={`${app.id}:${app.updated_at}`} applicationId={app.id} applicationNumber={app.application_number} applicationStatus={app.status} expectedUpdatedAt={app.updated_at} initialFields={fields} initialServices={services} profileComplete={profileComplete} profileAvailable={profileAvailable} servicesAvailable={servicesAvailable} /> : <div className="mt-6 space-y-5">
-      <section className="rounded-xl border bg-white p-5"><h2 className="font-semibold">Application status</h2><p className="mt-2 text-sm">{app.status === 'clarification_required' ? 'Additional information has been requested. Use the clarification workspace above to respond.' : app.status === 'assessment_completed' ? 'Your assessment is complete. The assessment response workspace is not yet available.' : 'This application is currently read-only.'}</p></section>
+      <section className="rounded-xl border bg-white p-5"><h2 className="font-semibold">Application status</h2><p className="mt-2 text-sm">{app.status === 'clarification_required' ? 'Additional information has been requested. Use the clarification workspace above to respond.' : app.status === 'assessment_completed' ? 'Your assessment is complete. Review the assessment above before recording your decision.' : 'This application is currently read-only.'}</p></section>
       {sections.map(section => <section key={section.title} className="rounded-xl border bg-white p-5"><h2 className="font-serif text-xl text-[#10243c]">{section.title}</h2><dl className="mt-4 space-y-4">{section.keys.map(key => <div key={key}><dt className="text-sm font-semibold text-slate-600">{label(key)}</dt><dd className="mt-1 whitespace-pre-wrap break-words text-sm">{['manuscript_status','publication_status','budget_range'].includes(key) && typeof fields[key] === 'string' ? label(String(fields[key])) : display(fields[key])}</dd></div>)}</dl></section>)}
       <section className="rounded-xl border bg-white p-5"><h2 className="font-serif text-xl">Requested services</h2>{!servicesAvailable ? <p role="alert">Service information is temporarily unavailable.</p> : services.length === 0 ? <p className="mt-3 text-sm">No services recorded.</p> : services.map(service => <div key={service.service_code} className="mt-3 rounded-lg border p-3 text-sm"><strong>{label(service.service_code)}</strong><p>Priority: {label(service.priority)}</p>{service.author_notes && <p className="whitespace-pre-wrap break-words">{service.author_notes}</p>}</div>)}</section>
     </div>}
