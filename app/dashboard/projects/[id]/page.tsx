@@ -1,4 +1,3 @@
-
 import { currentUser } from '@/lib/supabase';
 import { redirect, notFound } from 'next/navigation';
 import ProjectActions from '@/components/ProjectActions';
@@ -63,16 +62,6 @@ const publishingStages = [
     description:
       'Your publishing project has reached its final workflow stage.',
   },
-];
-
-const productionStages = [
-  { key: 'interior_formatting', label: 'Interior Formatting and Layout' },
-  { key: 'cover_design', label: 'Cover Design' },
-  { key: 'proofreading', label: 'Proofreading' },
-  { key: 'quality_control', label: 'Quality Control' },
-  { key: 'author_proof_approval', label: 'Author Proof Approval' },
-  { key: 'final_production_approval', label: 'Final Production Approval' },
-  { key: 'distribution_preparation', label: 'Distribution Preparation' },
 ];
 
 type ProductionTask = {
@@ -232,39 +221,30 @@ export default async function Project({
     );
   }
 
-  const taskMap = new Map<string, ProductionTask>();
-
-  for (const task of (productionTasks || []) as ProductionTask[]) {
-    taskMap.set(task.task_type, task);
-  }
-
-  const completedProductionStages =
-    productionStages.filter((stage) => {
-      return taskMap.get(stage.key)?.status === 'completed';
-    }).length;
-
-  const inProgressProductionStages =
-    productionStages.filter((stage) => {
-      return taskMap.get(stage.key)?.status === 'in_progress';
-    }).length;
-
-  const productionProgress = Math.round(
-    (completedProductionStages / productionStages.length) * 100
+  const { data: progressData, error: progressError } = await db.rpc(
+    'get_project_progress', { p_project_id: id }
   );
-
-  const stageIndex = publishingStages.findIndex(
-    (stage) => stage.key === project.stage
+  const assessment = !progressError && progressData &&
+    progressData.project_id === id &&
+    progressData.project_updated_at === project.updated_at
+    ? progressData : null;
+  const percentage = (value: unknown): number | null =>
+    typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= 100 ? value : null;
+  const count = (value: unknown): string =>
+    typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? String(value) : 'Unavailable';
+  const productionProgress = percentage(assessment?.production_progress_percentage);
+  const tasks = assessment?.production_tasks;
+  const services = Array.isArray(assessment?.services) ? assessment.services as Array<{
+    service_id: string; service_code: string; recorded_status: string;
+    required_tasks: number; completed_tasks: number; missing_tasks: number;
+    task_progress_percentage: number | null;
+  }> : [];
+  const registeredTasks = [...((productionTasks || []) as ProductionTask[])].sort(
+    (a, b) => a.task_type.localeCompare(b.task_type)
   );
-
-  const currentStage =
-    stageIndex >= 0 ? publishingStages[stageIndex] : null;
-
-  const progress =
-    stageIndex >= 0
-      ? Math.round(
-          ((stageIndex + 1) / publishingStages.length) * 100
-        )
-      : 0;
+  const currentStage = publishingStages.find((stage) => stage.key === project.stage);
+  const projectClosed = project.status === 'completed' && project.stage === 'completed';
+  const projectLocked = project.status === 'completed' || project.stage === 'completed';
 
   return (
     <div className="max-w-6xl mx-auto px-5 py-16">
@@ -291,31 +271,6 @@ export default async function Project({
             </p>
           </div>
 
-          <div className="text-right">
-            <p className="text-2xl font-semibold">
-              {progress}%
-            </p>
-
-            <p className="text-sm text-slate-500">
-              {stageIndex >= 0
-                ? `Stage ${stageIndex + 1} of ${publishingStages.length}`
-                : 'Stage pending'}
-            </p>
-          </div>
-        </div>
-
-        <div
-          className="w-full h-3 rounded-full bg-slate-200 mt-5 overflow-hidden"
-          role="progressbar"
-          aria-label="Publishing workflow stage"
-          aria-valuenow={progress}
-          aria-valuemin={0}
-          aria-valuemax={100}
-        >
-          <div
-            className="h-full rounded-full bg-[#cba45b]"
-            style={{ width: `${progress}%` }}
-          />
         </div>
 
         <p className="mt-5 text-slate-700">
@@ -324,8 +279,10 @@ export default async function Project({
         </p>
 
         <p className="text-sm text-slate-500 mt-4">
-          This indicator represents your current publishing
-          workflow stage, not the percentage of work completed.
+          Your current workflow stage is separate from measured production progress.
+        </p>
+        <p className="mt-3 font-semibold">
+          {projectClosed ? 'Project recorded as formally completed' : 'Formal project closure has not been recorded'}
         </p>
 
         <div className="border-t mt-6 pt-5">
@@ -344,138 +301,50 @@ export default async function Project({
         </div>
       </div>
 
-      {/* READ-ONLY PRODUCTION TRACKER */}
-      <section className="panel mt-8 space-y-6">
-        <div className="flex flex-wrap items-start justify-between gap-4">
-          <div>
-            <h2 className="font-serif text-2xl">
-              Publishing Production Progress
-            </h2>
-
-            <p className="text-sm text-slate-600 mt-2">
-              Follow the production of your book, including
-              formatting, cover design, quality checks,
-              and publication preparation.
-            </p>
-          </div>
-
-          <div className="text-right">
-            <p className="text-2xl font-semibold">
-              {productionProgress}%
-            </p>
-
-            <p className="text-xs text-slate-500">
-              {completedProductionStages} of{' '}
-              {productionStages.length} stages completed
-            </p>
-
-            <p className="text-xs font-medium text-slate-700 mt-2">
-              {inProgressProductionStages}{' '}
-              {inProgressProductionStages === 1
-                ? 'stage'
-                : 'stages'}{' '}
-              in progress
-            </p>
-          </div>
-        </div>
-
-        <div
-          className="h-3 w-full overflow-hidden rounded-full bg-slate-200"
-          role="progressbar"
-          aria-label="Publishing production completion"
-          aria-valuemin={0}
-          aria-valuemax={100}
-          aria-valuenow={productionProgress}
-        >
-          <div
-            className="h-full rounded-full bg-[#cba45b]"
-            style={{ width: `${productionProgress}%` }}
-          />
-        </div>
-
-        <p className="text-sm text-slate-600">
-          Production completion is calculated from fully
-          completed stages. Stages currently in progress
-          are tracked separately.
-        </p>
-
-        {productionError && (
-          <p className="text-sm text-red-700" role="alert">
-            Production updates are temporarily unavailable.
-            Please check again later.
-          </p>
+      <section className="panel mt-8 space-y-6" aria-labelledby="production-heading">
+        <h2 id="production-heading" className="font-serif text-2xl">Publishing Production Progress</h2>
+        {!assessment ? (
+          <p role="alert" className="text-sm text-red-700">Current progress assessment is unavailable. Refresh to retrieve the latest records.</p>
+        ) : (
+          <>
+            <p className="text-2xl font-semibold">{productionProgress === null ? 'Not available' : `${productionProgress}%`}</p>
+            {productionProgress !== null && <progress className="w-full" max={100} value={productionProgress} aria-label="Production task completion" />}
+            <p className="text-sm text-slate-600">{count(tasks?.completed_tasks)} of {count(tasks?.total_tasks)} planned or registered tasks completed. This measures task counts, not effort, financial settlement or formal project closure.</p>
+            {assessment.planning_mode === 'legacy' && <p className="text-sm text-slate-600">This project uses a legacy production plan. A registered service scope is not yet available.</p>}
+            <dl className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 text-sm">
+              {[
+                ['In progress', tasks?.in_progress_tasks], ['Awaiting review', tasks?.awaiting_review_tasks],
+                ['Revision required', tasks?.revision_required_tasks], ['On hold', tasks?.on_hold_tasks],
+                ['Not started', tasks?.not_started_tasks], ['Missing required tasks', tasks?.missing_tasks],
+                ['Overdue tasks', tasks?.overdue_tasks], ['Pending author approvals', assessment.author_approvals?.pending],
+                ['Live distribution records', assessment.distribution?.live_records],
+              ].map(([label, value]) => <div key={String(label)} className="rounded-lg border p-3"><dt>{String(label)}</dt><dd className="font-semibold">{count(value)}</dd></div>)}
+            </dl>
+            <h3 className="font-semibold">Publishing Services</h3>
+            {!services.length && <p className="text-sm text-slate-600">No registered services available.</p>}
+            {services.map((service) => {
+              const value = percentage(service.task_progress_percentage);
+              return <article key={service.service_id} className="rounded-lg border p-4 space-y-2">
+                <h4 className="font-semibold">{formatLabel(service.service_code)}</h4>
+                <p className="text-sm">Recorded service status: {formatLabel(service.recorded_status)}</p>
+                <p className="text-sm">Required tasks completed: {count(service.completed_tasks)} / {count(service.required_tasks)}</p>
+                <p className="text-sm">Missing required tasks: {count(service.missing_tasks)}</p>
+                {value !== null && <><progress className="w-full" max={100} value={value} aria-label={`${formatLabel(service.service_code)} task progress`} /><p className="text-sm">{value}% task progress</p></>}
+              </article>;
+            })}
+            <p className="text-xs text-slate-500">Recorded service status is not an independent assessment of current formal verification.</p>
+          </>
         )}
-
-        <div className="space-y-4">
-          {productionStages.map((stage, index) => {
-            const task = taskMap.get(stage.key);
-            const status = task?.status || 'not_started';
-
-            return (
-              <div
-                key={stage.key}
-                className="rounded-lg border border-slate-200 p-5 space-y-3"
-              >
-                <div className="flex flex-wrap items-center justify-between gap-3">
-                  <h3 className="font-semibold">
-                    {index + 1}. {stage.label}
-                  </h3>
-
-                  <span className="text-sm font-semibold text-slate-700">
-                    {formatLabel(status)}
-                  </span>
-                </div>
-
-                <div className="grid gap-4 md:grid-cols-2">
-                  <div>
-                    <p className="text-xs text-slate-500">
-                      Production Status
-                    </p>
-
-                    <p className="text-sm font-medium mt-1">
-                      {formatLabel(status)}
-                    </p>
-                  </div>
-
-                  <div>
-                    <p className="text-xs text-slate-500">
-                      Target Due Date
-                    </p>
-
-                    <p className="text-sm font-medium mt-1">
-                      {formatDate(task?.due_date)}
-                    </p>
-                  </div>
-                </div>
-
-                {task?.notes && (
-                  <div className="border-t pt-3">
-                    <p className="text-xs text-slate-500">
-                      Production Update
-                    </p>
-
-                    <p className="text-sm text-slate-700 mt-2 whitespace-pre-wrap">
-                      {task.notes}
-                    </p>
-                  </div>
-                )}
-
-                {task?.updated_at && (
-                  <p className="text-xs text-slate-500">
-                    Last updated:{' '}
-                    {formatDate(task.updated_at)}
-                  </p>
-                )}
-              </div>
-            );
-          })}
-        </div>
-
-        <p className="text-sm text-slate-500">
-          Production updates are provided by Legavora.
-          This section is read-only and cannot be edited
-          by authors.
-        </p>
+        <h3 className="font-semibold">Registered Production Tasks</h3>
+        {productionError ? <p role="alert" className="text-sm text-red-700">Production updates are temporarily unavailable.</p> : !registeredTasks.length ? <p className="text-sm text-slate-600">No production tasks have been registered yet.</p> : registeredTasks.map((task) => (
+          <article key={task.id} className="rounded-lg border border-slate-200 p-5 space-y-3">
+            <div className="flex flex-wrap justify-between gap-3"><h4 className="font-semibold">{formatLabel(task.task_type)}</h4><span className="text-sm font-semibold">{formatLabel(task.status)}</span></div>
+            <p className="text-sm">Target due date: {formatDate(task.due_date)}</p>
+            {task.notes && <p className="text-sm whitespace-pre-wrap break-words">{task.notes}</p>}
+            <p className="text-xs text-slate-500">Last updated: {formatDate(task.updated_at)}</p>
+          </article>
+        ))}
+        <p className="text-sm text-slate-500">Production updates are managed by Legavora and are read-only for authors.</p>
       </section>
 
       <div className="grid md:grid-cols-2 gap-6 mt-8">
@@ -647,7 +516,7 @@ export default async function Project({
         <p className="text-xs text-slate-500">Download links expire after five minutes. Refresh this page to obtain a new link.</p>
       </section>
 
-      <ProjectActions projectId={id} />
+      {!projectLocked && <ProjectActions projectId={id} />}
 
       <section id="project-messages" className="scroll-mt-24">
         <ProjectMessages projectId={id} />
@@ -687,7 +556,7 @@ export default async function Project({
                   </a>
                 )}
 
-                {approval.status === 'pending' && (
+                {!projectLocked && approval.status === 'pending' && (
                   <ApprovalButton id={approval.id} />
                 )}
               </div>
