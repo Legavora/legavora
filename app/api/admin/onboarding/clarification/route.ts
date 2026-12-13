@@ -138,7 +138,10 @@ export async function POST(request: Request) {
         );
       }
 
-      if (rpcError.code === '40001') {
+      if (
+        rpcError.code === 'PT409' ||
+        rpcError.code === '40001'
+      ) {
         return NextResponse.json(
           {
             ok: false,
