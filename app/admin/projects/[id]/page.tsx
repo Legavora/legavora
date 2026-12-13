@@ -2,6 +2,7 @@ import Link from 'next/link';
 import { revalidatePath } from 'next/cache';
 import { notFound, redirect } from 'next/navigation';
 import { currentUser } from '@/lib/supabase';
+import ServiceEvidenceManagement from '@/components/ServiceEvidenceManagement';
 import AdminRevisionUpload from '@/components/AdminRevisionUpload';
 import AdminProofUpload from '@/components/AdminProofUpload';
 import ProjectMessages from '@/components/ProjectMessages';
@@ -86,6 +87,56 @@ async function saveProductionTask(formData: FormData) {
   revalidatePath('/admin');
   const outcome = !error ? 'saved' : error.code === 'PT409' || error.code === '40001' ? 'conflict' : 'rejected';
   redirect(`/admin/projects/${projectId}?production=${outcome}#production-management`);
+}
+
+async function saveEvidence(formData: FormData): Promise<{ ok: boolean; message: string }> {
+  'use server';
+  const field = (name: string) => String(formData.get(name) ?? '').trim();
+  const projectId = field('project_id');
+  const scopeId = field('service_scope_id');
+  const version = field('expected_project_updated_at');
+  const type = field('evidence_type');
+  const label = field('requirement_label');
+  const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+  const optionalIds = ['evidence_id', 'required_file_id', 'approval_id', 'distribution_record_id'];
+  if (!uuid.test(projectId) || !uuid.test(scopeId) || !Number.isFinite(Date.parse(version)) ||
+      optionalIds.some((name) => field(name) && !uuid.test(field(name))) ||
+      !['author_approval', 'distribution_verification'].includes(type) || !label || label.length > 250) {
+    return { ok: false, message: 'Invalid evidence details.' };
+  }
+  const authorApproval = type === 'author_approval';
+  if (authorApproval ? !field('required_file_id') :
+      (!field('required_platform') || field('required_platform').length > 150 ||
+       !['ebook', 'paperback', 'hardcover', 'audiobook'].includes(field('required_book_format')) ||
+       !['submitted', 'approved', 'live'].includes(field('required_distribution_status')))) {
+    return { ok: false, message: 'Complete the required evidence fields.' };
+  }
+  const { db, user } = await currentUser();
+  if (!user) return { ok: false, message: 'Sign in again before saving.' };
+  const { data: profile, error: profileError } = await db.from('profiles').select('role').eq('id', user.id).single();
+  if (profileError || !profile || !['admin', 'manager'].includes(profile.role)) {
+    return { ok: false, message: 'Management authorization required.' };
+  }
+  const { error } = await db.rpc('save_project_service_evidence', {
+    p_project_id: projectId,
+    p_service_scope_id: scopeId,
+    p_expected_project_updated_at: version,
+    p_evidence_id: field('evidence_id') || null,
+    p_evidence_type: type,
+    p_requirement_label: label,
+    p_required_file_id: authorApproval ? field('required_file_id') : null,
+    p_approval_id: authorApproval ? field('approval_id') || null : null,
+    p_required_platform: authorApproval ? null : field('required_platform'),
+    p_required_book_format: authorApproval ? null : field('required_book_format'),
+    p_required_distribution_status: authorApproval ? null : field('required_distribution_status'),
+    p_distribution_record_id: authorApproval ? null : field('distribution_record_id') || null,
+  });
+  if (error) return { ok: false, message: error.code === 'PT409' || error.code === '40001'
+    ? 'Project changed or evidence conflicts with current records. Reload before retrying.'
+    : 'Evidence update rejected or could not be confirmed. Review the current requirements.' };
+  revalidatePath(`/admin/projects/${projectId}`);
+  revalidatePath('/admin');
+  return { ok: true, message: 'Evidence saved. Reload the latest project records before making further changes.' };
 }
 
 function readRecord(value: unknown): Record<string, unknown> {
@@ -371,6 +422,26 @@ export default async function AdminProjectDetails({
   const projectClosed = project.status === 'completed' || project.stage === 'completed';
   const registeredTasks = [...(productionTasks || [])].sort((a, b) => a.task_type.localeCompare(b.task_type));
 
+  const evidenceResult = scopedServices.length && !serviceScopeError
+    ? await db.from('project_service_evidence')
+        .select('id,service_scope_id,evidence_type,requirement_label,required_file_id,approval_id,required_platform,required_book_format,required_distribution_status,distribution_record_id')
+        .in('service_scope_id', scopedServices.map((service) => service.id))
+        .order('created_at', { ascending: true })
+    : { data: [], error: null };
+  const evidenceAssessments = await Promise.all(scopedServices.map(async (service) => {
+    const result = await db.rpc('get_project_service_evidence_status', {
+      p_project_id: id, p_service_scope_id: service.id,
+    });
+    const value = readRecord(result.data);
+    return { available: !result.error && value.project_id === id && value.service_scope_id === service.id && Array.isArray(value.evidence_details), details: readArray(value.evidence_details) };
+  }));
+  const evidenceStatuses = evidenceAssessments.flatMap((result) => result.available ? result.details : []).flatMap((detail) => {
+    const record = readRecord(detail);
+    return typeof record.evidence_id === 'string' && typeof record.validation_result === 'string'
+      ? [{ evidence_id: record.evidence_id, validation_result: record.validation_result }] : [];
+  });
+  const evidenceUnavailable = Boolean(serviceScopeError || evidenceResult.error);
+
   const reviewHistory: ReviewRecord[] = reviews || [];
 
   const fileNames = new Map(
@@ -567,6 +638,32 @@ export default async function AdminProjectDetails({
           </>
         )}
       </section>
+
+      {/* SERVICE EVIDENCE MANAGEMENT */}
+      {evidenceUnavailable ? (
+        <section className="panel space-y-3">
+          <h2>Service Evidence Management</h2>
+          <p role="alert" className="text-red-700 text-sm">Evidence records could not be loaded. Updates are unavailable until the records can be retrieved.</p>
+        </section>
+      ) : (
+        <>
+          {evidenceAssessments.some((result) => !result.available) && (
+            <p role="alert" className="text-sm text-red-700">Some evidence assessments are unavailable. Missing assessments do not indicate satisfied requirements.</p>
+          )}
+          <ServiceEvidenceManagement
+            projectId={id}
+            projectUpdatedAt={project.updated_at || ''}
+            projectClosed={projectClosed}
+            services={scopedServices}
+            files={(files || []).map((file) => ({ id: file.id, file_name: file.file_name || 'Project file', version_number: file.version_number ?? 1 }))}
+            approvals={proofApprovals || []}
+            distributionRecords={distributionRecords || []}
+            evidence={evidenceResult.data || []}
+            evidenceStatuses={evidenceStatuses}
+            saveEvidence={saveEvidence}
+          />
+        </>
+      )}
 
       {/* PROJECT STAFF ASSIGNMENTS */}
       <ProjectStaffAssignments projectId={id} />
