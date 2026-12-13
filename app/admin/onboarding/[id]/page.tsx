@@ -5,6 +5,7 @@ import { z } from 'zod';
 import AdminOnboardingClarification from '@/components/AdminOnboardingClarification';
 import AdminOnboardingManagement from '@/components/AdminOnboardingManagement';
 import AdminOnboardingAssessment from '@/components/AdminOnboardingAssessment';
+import AdminOnboardingConversion from '@/components/AdminOnboardingConversion';
 
 import AdminOnboardingInternalNote, { type OnboardingInternalNote } from '@/components/AdminOnboardingInternalNote';
 
@@ -605,6 +606,30 @@ export default async function OnboardingApplicationPage({
 
   const canReleaseAssessment = canUpdateAssessment;
 
+  // Conversion eligibility is advisory; the RPC locks and validates current records.
+  const acceptedAssessment = assessments.find(
+    (review) => review.status === 'released' && review.author_decision === 'accepted'
+  );
+  let conversionDisabledReason: string | undefined;
+  if (application.status !== 'converted_to_project') {
+    if (reviewsResult.error) {
+      conversionDisabledReason = 'Assessment records could not be loaded. Refresh before conversion.';
+    } else if (application.status !== 'author_accepted') {
+      conversionDisabledReason = 'The author must accept the released assessment before conversion.';
+    } else if (!assessmentManagementEligible) {
+      conversionDisabledReason = 'An authorized management assignment is required.';
+    } else if (application.project_id || application.converted_at ||
+      !application.submitted_at || !application.assessment_completed_at || !application.accepted_at ||
+      !acceptedAssessment || acceptedAssessment.released_at !== application.assessment_completed_at ||
+      acceptedAssessment.author_responded_at !== application.accepted_at ||
+      !acceptedAssessment.assessment_summary?.trim() || !acceptedAssessment.recommended_roadmap?.trim() ||
+      !acceptedAssessment.recommended_services?.length || !application.book_title?.trim() ||
+      unresolvedClarification) {
+      conversionDisabledReason = 'The accepted assessment or application lifecycle could not be verified. Refresh before continuing.';
+    }
+  }
+  const canConvert = application.status === 'author_accepted' && !conversionDisabledReason;
+
   const authorNumber =
     author?.author_number != null
       ? `LG-${author.author_number}`
@@ -1050,6 +1075,22 @@ export default async function OnboardingApplicationPage({
         canReleaseAssessment={canReleaseAssessment}
         disabledReason={assessmentDisabledReason}
       />
+
+      <div className="mt-8">
+        <AdminOnboardingConversion
+          key={`${application.id}:${application.updated_at}`}
+          applicationId={application.id}
+          applicationNumber={application.application_number}
+          applicationStatus={application.status}
+          expectedUpdatedAt={application.updated_at}
+          assignedTo={application.assigned_to}
+          currentUserId={user.id}
+          currentUserRole={isAdministrator ? 'admin' : 'manager'}
+          projectId={application.project_id}
+          canConvert={canConvert}
+          disabledReason={conversionDisabledReason}
+        />
+      </div>
 
       <AdminOnboardingInternalNote
         key={application.id}
