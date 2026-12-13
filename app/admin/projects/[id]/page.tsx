@@ -18,7 +18,7 @@ export const dynamic = 'force-dynamic';
 
 type Props = {
   params: Promise<{ id: string }>;
-  searchParams: Promise<{ production?: string; verification?: string }>;
+  searchParams: Promise<{ production?: string; verification?: string; reopening?: string }>;
 };
 
 type ReviewRecord = {
@@ -169,6 +169,35 @@ async function verifyService(formData: FormData) {
   redirect(`${destination}?verification=${outcome}#service-verification`);
 }
 
+async function reopenService(formData: FormData) {
+  'use server';
+  const projectId = String(formData.get('project_id') || '');
+  const scopeId = String(formData.get('service_scope_id') || '');
+  const version = String(formData.get('expected_updated_at') || '');
+  const notes = String(formData.get('reopening_reason') || '').trim();
+  const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+  if (!uuid.test(projectId)) throw new Error('Invalid project identifier');
+  const destination = `/admin/projects/${projectId}`;
+  if (!uuid.test(scopeId) || !Number.isFinite(Date.parse(version)) || !notes || notes.length > 5000 || formData.get('confirm_reopening') !== 'yes') {
+    redirect(`${destination}?reopening=invalid#service-reopening`);
+  }
+  const { db, user } = await currentUser();
+  if (!user) redirect('/login');
+  const { data: profile, error: profileError } = await db.from('profiles').select('role').eq('id', user.id).single();
+  if (profileError || !profile || !['admin', 'manager'].includes(profile.role)) throw new Error('Management authorization required');
+  const { data, error } = await db.rpc('reopen_project_service', {
+    p_project_id: projectId,
+    p_service_scope_id: scopeId,
+    p_expected_project_updated_at: version,
+    p_reopening_reason: notes,
+  });
+  const outcome = error ? (error.code === 'PT409' || error.code === '40001' ? 'conflict' : 'rejected') :
+    typeof data === 'string' && uuid.test(data) ? 'saved' : 'unconfirmed';
+  revalidatePath(destination);
+  revalidatePath('/admin');
+  redirect(`${destination}?reopening=${outcome}#service-reopening`);
+}
+
 function readRecord(value: unknown): Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
     ? value as Record<string, unknown> : {};
@@ -197,7 +226,7 @@ export default async function AdminProjectDetails({
   searchParams,
 }: Props) {
   const { id } = await params;
-  const { production, verification } = await searchParams;
+  const { production, verification, reopening } = await searchParams;
   const { db, user } = await currentUser();
 
   if (!user) {
@@ -472,6 +501,15 @@ export default async function AdminProjectDetails({
   });
   const evidenceUnavailable = Boolean(serviceScopeError || evidenceResult.error);
 
+  const scopeIds = scopedServices.map((service) => service.id);
+  const [verificationHistory, reopeningHistory] = scopeIds.length && !serviceScopeError
+    ? await Promise.all([
+        db.from('project_service_verifications').select('id,service_scope_id,verified_by,verification_notes,verified_at').in('service_scope_id', scopeIds).order('verified_at', { ascending: false }),
+        db.from('project_service_reopenings').select('id,service_scope_id,previous_verification_id,reopened_by,reopening_reason,previous_completed_at,reopened_at').in('service_scope_id', scopeIds).order('reopened_at', { ascending: false }),
+      ])
+    : [{ data: [], error: null }, { data: [], error: null }];
+  const historyUnavailable = Boolean(serviceScopeError || verificationHistory.error || reopeningHistory.error);
+
   const reviewHistory: ReviewRecord[] = reviews || [];
 
   const fileNames = new Map(
@@ -731,6 +769,44 @@ export default async function AdminProjectDetails({
               <label className="flex items-start gap-2"><input type="checkbox" name="confirm_verification" value="yes" required /> <span>I have reviewed the required work and supporting evidence and confirm this service is ready for formal verification.</span></label>
               <button type="submit" className="btn">Verify Service Completion</button>
             </form> : <p className="text-sm text-slate-600">{service.status === 'completed' ? 'Already recorded as completed.' : 'Verification requires an open project, awaiting-review status, completed required tasks and satisfied evidence.'}</p>}
+          </article>;
+        })}
+      </section>
+
+      <section id="service-reopening" className="panel space-y-5">
+        <h2>Service Reopening and Verification History</h2>
+        <p className="text-sm text-slate-600">Reopen a completed service for corrective work while retaining its original verification. Reopening requires a new formal verification before project completion.</p>
+        {reopening === 'saved' && <p role="status" className="text-green-700">Service reopening recorded.</p>}
+        {reopening === 'conflict' && <p role="alert">Project records changed or reopening conflicts with current records. Review before retrying.</p>}
+        {reopening === 'invalid' && <p role="alert">Provide a reopening reason and confirmation.</p>}
+        {reopening === 'rejected' && <p role="alert">Reopening rejected. Review the current service and verification history.</p>}
+        {reopening === 'unconfirmed' && <p role="alert">Reopening could not be confirmed. Review current records before retrying.</p>}
+        {historyUnavailable ? <p role="alert">History unavailable. Reopening is disabled.</p> : !scopedServices.length ? <p>No registered services.</p> : scopedServices.map((service) => {
+          const history = (verificationHistory.data || []).filter((row) => row.service_scope_id === service.id);
+          const reopenings = (reopeningHistory.data || []).filter((row) => row.service_scope_id === service.id);
+          const latest = history[0];
+          const canReopen = !projectClosed && Boolean(project.updated_at) && service.status === 'completed' && Boolean(latest && latest.verified_at === service.completed_at && !reopenings.some((row) => row.previous_verification_id === latest.id));
+          return <article key={service.id} className="rounded-lg border p-5 space-y-4">
+            <h3 className="font-semibold">{format(service.service_code)}</h3>
+            <p className="text-sm">Recorded status: {format(service.status)}</p>
+            <h4 className="font-semibold">Verification history</h4>
+            {!history.length && <p className="text-sm">No verification recorded.</p>}
+            {history.map((row) => <div key={row.id} className="border rounded-lg p-3 space-y-2 text-sm">
+              <p>Verified: {row.verified_at}</p><p className="break-all">Reviewer ID: {row.verified_by}</p><p className="break-all">Verification ID: {row.id}</p>
+              <p className="whitespace-pre-wrap break-words">{row.verification_notes}</p>
+              {reopenings.some((item) => item.previous_verification_id === row.id) && <p>Subsequently reopened.</p>}
+            </div>)}
+            <h4 className="font-semibold">Reopening history</h4>
+            {!reopenings.length && <p className="text-sm">No reopening recorded.</p>}
+            {reopenings.map((row) => <div key={row.id} className="border rounded-lg p-3 space-y-2 text-sm">
+              <p>Reopened: {row.reopened_at}</p><p>Previous completion: {row.previous_completed_at}</p><p className="break-all">Management ID: {row.reopened_by}</p><p className="break-all">Previous verification: {row.previous_verification_id}</p><p className="whitespace-pre-wrap break-words">{row.reopening_reason}</p>
+            </div>)}
+            {canReopen ? <form action={reopenService} className="space-y-3" key={`${service.id}-${project.updated_at}`}>
+              <input type="hidden" name="project_id" value={id} /><input type="hidden" name="service_scope_id" value={service.id} /><input type="hidden" name="expected_updated_at" value={project.updated_at} />
+              <label className="block">Reopening reason<textarea name="reopening_reason" required maxLength={5000} rows={4} className="w-full" /></label>
+              <label className="flex items-start gap-2"><input type="checkbox" name="confirm_reopening" value="yes" required /><span>I confirm this service requires reopening and a new verification. Existing production tasks are not automatically reset.</span></label>
+              <button type="submit" className="btn">Reopen Service</button>
+            </form> : <p className="text-sm text-slate-600">{projectClosed ? 'Completed project: history is read-only.' : 'Reopening requires a completed service with a matching verification that has not already been reopened.'}</p>}
           </article>;
         })}
       </section>
