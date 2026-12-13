@@ -6,6 +6,8 @@ import AdminOnboardingClarification from '@/components/AdminOnboardingClarificat
 import AdminOnboardingManagement from '@/components/AdminOnboardingManagement';
 import AdminOnboardingAssessment from '@/components/AdminOnboardingAssessment';
 
+import AdminOnboardingInternalNote, { type OnboardingInternalNote } from '@/components/AdminOnboardingInternalNote';
+
 export const dynamic = 'force-dynamic';
 
 type PageProps = {
@@ -394,6 +396,65 @@ export default async function OnboardingApplicationPage({
       })
       .limit(100),
   ]);
+
+  // Confidential notes are retrieved separately from general activity.
+  const notesResult = await db
+    .from('author_onboarding_events')
+    .select('id,actor_id,details,created_at')
+    .eq('application_id', application.id)
+    .eq('event_type', 'internal_note_added')
+    .order('created_at', { ascending: false })
+    .order('id', { ascending: false })
+    .limit(100);
+
+  let historyAvailable = !notesResult.error;
+  const internalNotes: OnboardingInternalNote[] = [];
+  if (notesResult.error) {
+    console.error('Internal note history lookup failed:', {
+      code: notesResult.error.code,
+    });
+  } else {
+    for (const record of notesResult.data ?? []) {
+      const details = record.details;
+      if (!details || typeof details !== 'object' || Array.isArray(details) ||
+          details.visibility !== 'management_only' ||
+          details.source !== 'management_portal' ||
+          details.request_id !== record.id ||
+          typeof details.note !== 'string' || !details.note.trim()) {
+        historyAvailable = false;
+        break;
+      }
+      internalNotes.push({
+        id: record.id,
+        actor_id: record.actor_id,
+        actor_name: null,
+        note: details.note,
+        created_at: record.created_at,
+      });
+    }
+  }
+  if (!historyAvailable) internalNotes.length = 0;
+
+  const noteActorIds = Array.from(new Set(internalNotes.flatMap(
+    (note) => note.actor_id ? [note.actor_id] : []
+  )));
+  if (noteActorIds.length > 0) {
+    const { data: actors, error: actorError } = await db
+      .from('profiles')
+      .select('id,full_name')
+      .in('id', noteActorIds);
+    if (!actorError) {
+      const names = new Map((actors ?? []).map((actor) => [actor.id, actor.full_name]));
+      for (const note of internalNotes) {
+        note.actor_name = note.actor_id ? names.get(note.actor_id) ?? null : null;
+      }
+    }
+  }
+
+  const canAddNote = historyAvailable &&
+    (isAdministrator || application.assigned_to === user.id) &&
+    ['submitted', 'under_review', 'clarification_required',
+      'assessment_completed', 'author_accepted'].includes(application.status);
 
   const author = authorResult.data;
   const services = servicesResult.data ?? [];
@@ -989,6 +1050,26 @@ export default async function OnboardingApplicationPage({
         canReleaseAssessment={canReleaseAssessment}
         disabledReason={assessmentDisabledReason}
       />
+
+      <AdminOnboardingInternalNote
+        key={application.id}
+        applicationId={application.id}
+        applicationNumber={application.application_number}
+        applicationStatus={application.status}
+        expectedUpdatedAt={application.updated_at}
+        assignedTo={application.assigned_to}
+        currentUserId={user.id}
+        currentUserRole={isAdministrator ? 'admin' : 'manager'}
+        notes={internalNotes}
+        canAddNote={canAddNote}
+        historyAvailable={historyAvailable}
+        disabledReason={!historyAvailable
+          ? 'Confidential note history could not be verified. Refresh before continuing.'
+          : undefined}
+      />
+      <p className="text-xs text-slate-500 mt-3">
+        Confidential note history displays up to the latest 100 notes.
+      </p>
 
       {/* Assessment history */}
 
