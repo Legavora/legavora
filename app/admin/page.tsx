@@ -63,7 +63,7 @@ export default async function Admin() {
   ] = await Promise.all([
     db
       .from('projects')
-      .select('id,title,status,stage,author_id,created_at')
+      .select('id,title,status,stage,author_id,created_at,updated_at')
       .order('created_at', { ascending: false })
       .limit(100),
 
@@ -196,6 +196,9 @@ export default async function Admin() {
         <Link href="/admin/authors" className="btn">
           Manage Authors
         </Link>
+        <Link href="/admin/onboarding" className="btn">
+          Author Onboarding
+        </Link>
         <Link href="/admin/support" className="btn">
           Support Centre
         </Link>
@@ -268,6 +271,7 @@ export default async function Admin() {
                   projectId={project.id}
                   currentStage={project.stage}
                   currentStatus={project.status}
+                  expectedUpdatedAt={project.updated_at ?? undefined}
                 />
 
                 <div className="mt-5">
