@@ -18,7 +18,7 @@ export const dynamic = 'force-dynamic';
 
 type Props = {
   params: Promise<{ id: string }>;
-  searchParams: Promise<{ production?: string; verification?: string; reopening?: string }>;
+  searchParams: Promise<{ production?: string; verification?: string; reopening?: string; resolution?: string; completion?: string }>;
 };
 
 type ReviewRecord = {
@@ -198,6 +198,35 @@ async function reopenService(formData: FormData) {
   redirect(`${destination}?reopening=${outcome}#service-reopening`);
 }
 
+async function resolveDeliverable(formData: FormData) {
+  'use server';
+  const projectId = String(formData.get('project_id') || '');
+  const originalId = String(formData.get('original_id') || '');
+  const replacementId = String(formData.get('replacement_id') || '');
+  const version = String(formData.get('expected_updated_at') || '');
+  const notes = String(formData.get('resolution_notes') || '').trim();
+  const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+  if (!uuid.test(projectId)) throw new Error('Invalid project identifier');
+  const destination = `/admin/projects/${projectId}`;
+  if (!uuid.test(originalId) || !uuid.test(replacementId) || originalId === replacementId || !Number.isFinite(Date.parse(version)) || !notes || notes.length > 5000 || formData.get('confirm_resolution') !== 'yes') redirect(`${destination}?resolution=invalid#deliverable-resolution`);
+  const { db, user } = await currentUser();
+  if (!user) redirect('/login');
+  const { data: profile, error: profileError } = await db.from('profiles').select('role').eq('id', user.id).single();
+  if (profileError || !profile || !['admin', 'manager'].includes(profile.role)) throw new Error('Management authorization required');
+  const { data: records, error: recordsError } = await db.from('staff_deliverables').select('id').eq('project_id', projectId).in('id', [originalId, replacementId]);
+  if (recordsError || records?.length !== 2) redirect(`${destination}?resolution=rejected#deliverable-resolution`);
+  const { data, error } = await db.rpc('resolve_staff_deliverable', {
+    p_original_deliverable_id: originalId,
+    p_replacement_deliverable_id: replacementId,
+    p_expected_project_updated_at: version,
+    p_resolution_notes: notes,
+  });
+  const outcome = error ? (error.code === 'PT409' || error.code === '40001' ? 'conflict' : 'rejected') : typeof data === 'string' && uuid.test(data) ? 'saved' : 'unconfirmed';
+  revalidatePath(destination);
+  revalidatePath('/admin');
+  redirect(`${destination}?resolution=${outcome}#deliverable-resolution`);
+}
+
 function readRecord(value: unknown): Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
     ? value as Record<string, unknown> : {};
@@ -221,12 +250,53 @@ function blockerLabel(value: unknown): string {
   return 'An additional completion requirement needs review.';
 }
 
+async function completeProject(formData: FormData) {
+  'use server';
+  const projectId = String(formData.get('project_id') || '');
+  const version = String(formData.get('expected_updated_at') || '');
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(projectId)) throw new Error('Invalid project identifier');
+  const destination = `/admin/projects/${projectId}`;
+  if (!Number.isFinite(Date.parse(version)) || formData.get('confirm_completion') !== 'yes') {
+    redirect(`${destination}?completion=invalid#final-project-completion`);
+  }
+  const { db, user } = await currentUser();
+  if (!user) redirect('/login');
+  const { data: profile, error: profileError } = await db.from('profiles').select('role').eq('id', user.id).single();
+  if (profileError || !profile || !['admin', 'manager'].includes(profile.role)) throw new Error('Management authorization required');
+  const { data: fresh, error: assessmentError } = await db.rpc('get_project_completion_status', { p_project_id: projectId });
+  const assessment = readRecord(fresh);
+  if (assessmentError || !completionReady(assessment, projectId, version)) {
+    redirect(`${destination}?completion=blocked#final-project-completion`);
+  }
+  const { data, error } = await db.rpc('update_project_lifecycle', {
+    p_project_id: projectId,
+    p_expected_updated_at: version,
+    p_stage: 'completed',
+    p_status: 'completed',
+  });
+  const result = readRecord(data);
+  const outcome = error ? (error.code === 'PT409' || error.code === '40001' ? 'conflict' : 'rejected') :
+    result.id === projectId && result.status === 'completed' && result.stage === 'completed' ? 'saved' : 'unconfirmed';
+  revalidatePath(destination);
+  revalidatePath('/admin');
+  redirect(`${destination}?completion=${outcome}#final-project-completion`);
+}
+
+function completionReady(assessment: Record<string, unknown>, projectId: string, version: string) {
+  return assessment.project_id === projectId && assessment.project_updated_at === version &&
+    assessment.validation_version === '1.1' && assessment.project_status === 'in_progress' &&
+    assessment.project_stage !== 'completed' && assessment.completion_requirements_satisfied === true &&
+    assessment.eligible_for_completion === true && assessment.additional_integrity_requirements_satisfied === true &&
+    Array.isArray(assessment.blockers) && assessment.blockers.length === 0 &&
+    Array.isArray(assessment.additional_completion_blockers) && assessment.additional_completion_blockers.length === 0;
+}
+
 export default async function AdminProjectDetails({
   params,
   searchParams,
 }: Props) {
   const { id } = await params;
-  const { production, verification, reopening } = await searchParams;
+  const { production, verification, reopening, resolution, completion } = await searchParams;
   const { db, user } = await currentUser();
 
   if (!user) {
@@ -359,7 +429,7 @@ export default async function AdminProjectDetails({
 
   const { data: deliverables, error: deliverablesError } = await db
     .from('staff_deliverables')
-    .select('id,assignment_id,submitted_by,file_name,storage_path,size_bytes,submission_notes,status,management_feedback,created_at,reviewed_at')
+    .select('id,assignment_id,submitted_by,file_name,storage_path,size_bytes,submission_notes,status,management_feedback,created_at,reviewed_at,reviewed_by')
     .eq('project_id', id)
     .order('created_at', { ascending: false });
 
@@ -368,6 +438,11 @@ export default async function AdminProjectDetails({
   }
 
   const submissions = deliverables || [];
+  const submissionIds = submissions.map((item) => item.id);
+  const resolutionHistory = submissionIds.length
+    ? await db.from('staff_deliverable_resolutions').select('id,original_deliverable_id,replacement_deliverable_id,resolved_by,resolution_notes,resolved_at').in('original_deliverable_id', submissionIds).order('resolved_at', { ascending: false })
+    : { data: [], error: null };
+  const resolutionRows = resolutionHistory.data || [];
   const specialistIds = Array.from(new Set(submissions.map((item) => item.submitted_by)));
   const assignmentIds = Array.from(new Set(submissions.map((item) => item.assignment_id)));
   const specialistNames = new Map<string, string>();
@@ -479,6 +554,7 @@ export default async function AdminProjectDetails({
   const eligibleSpecialists = eligibleResult.data || [];
   const assignmentUnavailable = Boolean(assignmentLoadError || eligibleResult.error);
   const projectClosed = project.status === 'completed' || project.stage === 'completed';
+  const canComplete = !projectClosed && assessmentAvailable && typeof project.updated_at === 'string' && completionReady(assessment, id, project.updated_at);
   const registeredTasks = [...(productionTasks || [])].sort((a, b) => a.task_type.localeCompare(b.task_type));
 
   const evidenceResult = scopedServices.length && !serviceScopeError
@@ -640,6 +716,31 @@ export default async function AdminProjectDetails({
             </>
           )}
         </div>
+      </section>
+
+      {/* FINAL PROJECT COMPLETION */}
+      <section id="final-project-completion" className="panel space-y-4">
+        <h2>Final Project Completion</h2>
+        <p className="text-sm text-slate-600">Formal closure is permanent under the current lifecycle rules. Production progress alone does not establish completion. Financial settlement is assessed separately.</p>
+        {completion === 'saved' && project.status === 'completed' && project.stage === 'completed' && <p role="status" className="text-green-700">Project recorded as completed.</p>}
+        {completion && completion !== 'saved' && <p role="alert" className="text-red-700">{completion === 'invalid' ? 'Explicit confirmation is required.' : completion === 'blocked' || completion === 'conflict' ? 'Completion requirements or project version changed, or the assessment is unavailable. Review the latest records.' : 'Completion was rejected or could not be confirmed. Review the current project status before retrying.'}</p>}
+        {projectClosed ? <p className="font-semibold">{project.status === 'completed' && project.stage === 'completed' ? 'Project closed. No further completion action is available.' : 'Inconsistent closed lifecycle state. Management investigation required.'}</p> : !canComplete ? (
+          <div className="rounded-lg border p-4 space-y-2">
+            <p className="font-semibold">Final completion unavailable</p>
+            <p className="text-sm">A current version 1.1 completion assessment, an in-progress project and satisfied completion requirements are required.</p>
+            {blockers.length > 0 && <ul className="list-disc pl-5 text-sm">{blockers.map((blocker, index) => <li key={index}>{blockerLabel(blocker)}</li>)}</ul>}
+            <Link href={`/admin/projects/${id}#final-project-completion`} className="underline text-sm">Reload project assessment</Link>
+          </div>
+        ) : (
+          <form action={completeProject} key={project.updated_at} className="rounded-lg border p-5 space-y-4">
+            <input type="hidden" name="project_id" value={id} />
+            <input type="hidden" name="expected_updated_at" value={project.updated_at} />
+            <p className="font-semibold text-green-700">Current assessment permits formal completion.</p>
+            <label className="flex items-start gap-3 text-sm"><input type="checkbox" name="confirm_completion" value="yes" required /><span>I confirm that I have reviewed the project and authorize permanent formal closure.</span></label>
+            <button type="submit" className="btn">Complete Publishing Project</button>
+            <p className="text-xs text-slate-600">The server will reassess eligibility and the database will enforce the final lifecycle transition.</p>
+          </form>
+        )}
       </section>
 
       {/* PROJECT SERVICE SCOPE */}
@@ -816,6 +917,46 @@ export default async function AdminProjectDetails({
 
       {/* STAFF PRODUCTION DELIVERABLES */}
       <ManagementDeliverableReview deliverables={managementDeliverables} />
+
+      <section id="deliverable-resolution" className="panel space-y-5">
+        <h2>Specialist Deliverable Resolution</h2>
+        <p className="text-sm text-slate-600">Link an approved replacement to an unsuccessful submission. Original decisions and files remain in the history. The database validates the replacement and its storage record before accepting resolution.</p>
+        {resolution === 'saved' && <p role="status" className="text-green-700">Deliverable resolution recorded.</p>}
+        {resolution === 'conflict' && <p role="alert">Project records changed or the resolution conflicts with existing records. Review before retrying.</p>}
+        {resolution === 'invalid' && <p role="alert">Select a replacement and provide resolution notes and confirmation.</p>}
+        {resolution === 'rejected' && <p role="alert">Resolution rejected. Review the submissions and their approval records.</p>}
+        {resolution === 'unconfirmed' && <p role="alert">Resolution could not be confirmed. Review current records before retrying.</p>}
+        {resolutionHistory.error ? <p role="alert">Resolution history unavailable. Resolution actions are disabled.</p> : <>
+          {!submissions.some((item) => ['revision_requested', 'rejected'].includes(item.status)) && <p>No unsuccessful submissions recorded.</p>}
+          {submissions.filter((item) => ['revision_requested', 'rejected'].includes(item.status)).map((original) => {
+            const recorded = resolutionRows.find((row) => row.original_deliverable_id === original.id);
+            const replacement = submissions.find((item) => item.id === recorded?.replacement_deliverable_id);
+            const candidates = submissions.filter((item) => item.id !== original.id && item.status === 'approved' && item.assignment_id === original.assignment_id && item.submitted_by === original.submitted_by && Boolean(item.reviewed_by && item.reviewed_at && original.reviewed_by && original.reviewed_at) && Date.parse(item.created_at) > Date.parse(original.reviewed_at || '') && Date.parse(item.reviewed_at || '') >= Date.parse(item.created_at) && !resolutionRows.some((row) => row.replacement_deliverable_id === item.id));
+            return <article key={original.id} className="rounded-lg border p-5 space-y-3">
+              <h3 className="font-semibold">{original.file_name}</h3>
+              <p className="text-sm">Original decision: {format(original.status)}</p>
+              <p className="text-sm">Specialist: {specialistNames.get(original.submitted_by) || original.submitted_by}</p>
+              {original.management_feedback && <p className="text-sm whitespace-pre-wrap break-words">{original.management_feedback}</p>}
+              {recorded ? <div className="space-y-2 text-sm">
+                <p className="font-semibold">Resolution recorded (current validity assessed by the completion engine)</p>
+                <p>Replacement: {replacement?.file_name || recorded.replacement_deliverable_id}</p>
+                <p>Replacement status: {replacement ? format(replacement.status) : 'Unavailable'}</p>
+                <p>Resolved at: {recorded.resolved_at}</p>
+                <p className="break-all">Management ID: {recorded.resolved_by}</p>
+                <p className="whitespace-pre-wrap break-words">{recorded.resolution_notes}</p>
+              </div> : !projectClosed && project.updated_at && candidates.length ? <form action={resolveDeliverable} className="space-y-3" key={`${original.id}-${project.updated_at}`}>
+                <input type="hidden" name="project_id" value={id} />
+                <input type="hidden" name="original_id" value={original.id} />
+                <input type="hidden" name="expected_updated_at" value={project.updated_at} />
+                <label className="block">Approved replacement<select name="replacement_id" required defaultValue="" className="w-full"><option value="">Select replacement</option>{candidates.map((item) => <option key={item.id} value={item.id}>{item.file_name} · {item.created_at}</option>)}</select></label>
+                <label className="block">Resolution notes<textarea name="resolution_notes" required maxLength={5000} rows={4} className="w-full" /></label>
+                <label className="flex items-start gap-2"><input type="checkbox" name="confirm_resolution" value="yes" required /><span>I confirm the approved replacement addresses the original submission issues.</span></label>
+                <button type="submit" className="btn">Record Deliverable Resolution</button>
+              </form> : <p className="text-sm text-slate-600">{projectClosed ? 'Completed project: history is read-only.' : 'No eligible unused approved replacement is available, or the project version is unavailable.'}</p>}
+            </article>;
+          })}
+        </>}
+      </section>
 
       {/* PUBLISHING PRODUCTION MANAGEMENT */}
       <section id="production-management" className="panel space-y-6">
