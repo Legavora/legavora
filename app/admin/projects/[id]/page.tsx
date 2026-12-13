@@ -17,6 +17,7 @@ export const dynamic = 'force-dynamic';
 
 type Props = {
   params: Promise<{ id: string }>;
+  searchParams: Promise<{ production?: string }>;
 };
 
 type ReviewRecord = {
@@ -44,103 +45,55 @@ function formatDate(value: string) {
   });
 }
 
-const PRODUCTION_STAGES = [
-  { key: 'interior_formatting', label: 'Interior Formatting and Layout' },
-  { key: 'cover_design', label: 'Cover Design' },
-  { key: 'proofreading', label: 'Proofreading' },
-  { key: 'quality_control', label: 'Quality Control' },
-  { key: 'author_proof_approval', label: 'Author Proof Approval' },
-  { key: 'final_production_approval', label: 'Final Production Approval' },
-  { key: 'distribution_preparation', label: 'Distribution Preparation' },
-] as const;
-
-const PRODUCTION_STATUSES = [
-  'not_started',
-  'in_progress',
-  'awaiting_review',
-  'revision_required',
-  'completed',
-  'on_hold',
-] as const;
+const transitions: Record<string, string[]> = {
+  not_started: ['in_progress', 'on_hold'],
+  in_progress: ['awaiting_review', 'on_hold'],
+  awaiting_review: ['completed', 'revision_required', 'on_hold'],
+  revision_required: ['in_progress', 'on_hold'],
+  on_hold: ['not_started', 'in_progress', 'awaiting_review', 'revision_required'],
+  completed: ['revision_required'],
+};
 
 async function saveProductionTask(formData: FormData) {
   'use server';
-
   const projectId = String(formData.get('project_id') || '');
-  const taskType = String(formData.get('task_type') || '');
+  const taskId = String(formData.get('task_id') || '');
+  const version = String(formData.get('expected_updated_at') || '');
   const status = String(formData.get('status') || '');
-  const dueDate = String(formData.get('due_date') || '').trim();
+  const assignedTo = String(formData.get('assigned_to') || '');
+  const dueDate = String(formData.get('due_date') || '');
   const notes = String(formData.get('notes') || '').trim();
-
-  if (
-    !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(projectId) ||
-    !PRODUCTION_STAGES.some((stage) => stage.key === taskType) ||
-    !PRODUCTION_STATUSES.some((allowed) => allowed === status) ||
-    (dueDate !== '' && !/^\d{4}-\d{2}-\d{2}$/.test(dueDate)) ||
-    notes.length > 5000
-  ) {
+  const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+  if (!uuid.test(projectId) || !uuid.test(taskId) ||
+      (assignedTo && !uuid.test(assignedTo)) ||
+      !Object.keys(transitions).includes(status) ||
+      !Number.isFinite(Date.parse(version)) ||
+      (dueDate && !/^\d{4}-\d{2}-\d{2}$/.test(dueDate)) || notes.length > 5000) {
     throw new Error('Invalid production task details');
   }
-
   const { db, user } = await currentUser();
-
-  if (!user) {
-    redirect('/login');
-  }
-
-  const { data: profile, error: profileError } = await db
-    .from('profiles')
-    .select('role')
-    .eq('id', user.id)
-    .single();
-
-  if (
-    profileError ||
-    !profile ||
-    !['admin', 'manager'].includes(profile.role)
-  ) {
-    throw new Error('Administrator access required');
-  }
-
-  const { data: project, error: projectError } = await db
-    .from('projects')
-    .select('id')
-    .eq('id', projectId)
-    .single();
-
-  if (projectError || !project) {
-    throw new Error('Publishing project not found');
-  }
-
-  const { error } = await db
-    .from('production_tasks')
-    .upsert(
-      {
-        project_id: projectId,
-        task_type: taskType,
-        status,
-        due_date: dueDate || null,
-        notes: notes || null,
-        updated_at: new Date().toISOString(),
-      },
-      {
-        onConflict: 'project_id,task_type',
-      }
-    );
-
-  if (error) {
-    throw new Error(
-      `Unable to save production task: ${error.message}`
-    );
-  }
-
+  if (!user) redirect('/login');
+  const { error } = await db.rpc('update_project_production_task', {
+    p_project_id: projectId,
+    p_task_id: taskId,
+    p_expected_updated_at: version,
+    p_status: status,
+    p_assigned_to: assignedTo || null,
+    p_due_date: dueDate || null,
+    p_notes: notes || null,
+  });
   revalidatePath(`/admin/projects/${projectId}`);
+  revalidatePath('/admin');
+  const outcome = !error ? 'saved' : error.code === 'PT409' || error.code === '40001' ? 'conflict' : 'rejected';
+  redirect(`/admin/projects/${projectId}?production=${outcome}#production-management`);
 }
 
 export default async function AdminProjectDetails({
   params,
+  searchParams,
 }: Props) {
   const { id } = await params;
+  const { production } = await searchParams;
   const { db, user } = await currentUser();
 
   if (!user) {
@@ -364,12 +317,16 @@ export default async function AdminProjectDetails({
     redirect(signed.signedUrl);
   }
 
-  const tasksByType = new Map(
-    (productionTasks || []).map((task) => [
-      task.task_type,
-      task,
-    ])
-  );
+  const { data: activeAssignments, error: assignmentLoadError } = await db
+    .from('project_assignments').select('staff_id').eq('project_id', id).eq('status', 'active');
+  const eligibleIds = Array.from(new Set((activeAssignments || []).map((item) => item.staff_id)));
+  const eligibleResult = eligibleIds.length && !assignmentLoadError
+    ? await db.from('profiles').select('id,full_name').eq('role', 'specialist').in('id', eligibleIds)
+    : { data: [], error: null };
+  const eligibleSpecialists = eligibleResult.data || [];
+  const assignmentUnavailable = Boolean(assignmentLoadError || eligibleResult.error);
+  const projectClosed = project.status === 'completed' || project.stage === 'completed';
+  const registeredTasks = [...(productionTasks || [])].sort((a, b) => a.task_type.localeCompare(b.task_type));
 
   const reviewHistory: ReviewRecord[] = reviews || [];
 
@@ -503,123 +460,49 @@ export default async function AdminProjectDetails({
       <ManagementDeliverableReview deliverables={managementDeliverables} />
 
       {/* PUBLISHING PRODUCTION MANAGEMENT */}
-      <section className="panel space-y-6">
-        <div className="space-y-2">
-          <h2>Publishing Production Management</h2>
-
-          <p className="text-sm text-slate-600">
-            Track each production stage separately.
-            Only authorized Legavora staff can save
-            changes. Authors can view their project's
-            progress.
-          </p>
-        </div>
-
-        <div className="grid gap-5">
-          {PRODUCTION_STAGES.map((stage, index) => {
-            const task = tasksByType.get(stage.key);
-            const currentStatus =
-              task?.status || 'not_started';
-
-            return (
-              <form
-                key={stage.key}
-                action={saveProductionTask}
-                className="rounded-lg border p-5 space-y-4"
-              >
-                <input
-                  type="hidden"
-                  name="project_id"
-                  value={id}
-                />
-
-                <input
-                  type="hidden"
-                  name="task_type"
-                  value={stage.key}
-                />
-
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <h3 className="font-semibold">
-                    {index + 1}. {stage.label}
-                  </h3>
-
-                  <span className="text-sm font-semibold">
-                    {format(currentStatus)}
-                  </span>
-                </div>
-
-                <div className="grid gap-4 md:grid-cols-2">
-                  <label className="block space-y-2 text-sm font-medium">
-                    <span>Production Status</span>
-
-                    <select
-                      key={`${stage.key}-${currentStatus}`}
-                      name="status"
-                      defaultValue={currentStatus}
-                      className="w-full rounded-md border bg-white p-3 text-slate-900"
-                    >
-                      {PRODUCTION_STATUSES.map(
-                        (status) => (
-                          <option
-                            key={status}
-                            value={status}
-                          >
-                            {format(status)}
-                          </option>
-                        )
-                      )}
-                    </select>
-                  </label>
-
-                  <label className="block space-y-2 text-sm font-medium">
-                    <span>Due Date</span>
-
-                    <input
-                      key={`${stage.key}-${task?.due_date || ''}`}
-                      type="date"
-                      name="due_date"
-                      defaultValue={task?.due_date || ''}
-                      className="w-full rounded-md border bg-white p-3 text-slate-900"
-                    />
-                  </label>
-                </div>
-
-                <label className="block space-y-2 text-sm font-medium">
-                  <span>Production Notes</span>
-
-                  <textarea
-                    key={`${stage.key}-${task?.updated_at || 'new'}`}
-                    name="notes"
-                    defaultValue={task?.notes || ''}
-                    rows={3}
-                    maxLength={5000}
-                    placeholder="Record progress, deliverables, or outstanding work."
-                    className="w-full rounded-md border bg-white p-3 text-slate-900"
-                  />
+      <section id="production-management" className="panel space-y-6">
+        <h2>Publishing Production Management</h2>
+        <p className="text-sm text-slate-600">Registered production tasks. Notes are visible to the author.</p>
+        {production === 'saved' && <p role="status" className="text-green-700">Task saved.</p>}
+        {production === 'conflict' && <p role="alert" className="text-red-700">Task changed. Review the latest values before saving again.</p>}
+        {production === 'rejected' && <p role="alert" className="text-red-700">Task update rejected or could not be confirmed. Review the current values and assignment before retrying.</p>}
+        {assignmentUnavailable && <p role="alert">Specialist eligibility could not be loaded. Updates are disabled.</p>}
+        {projectClosed && <p>Completed project: production tasks are read-only.</p>}
+        {!registeredTasks.length && <p>No production tasks registered. Legacy plan creation requires a separate controlled operation.</p>}
+        {registeredTasks.map((task) => {
+          const allowed = [task.status, ...(transitions[task.status] || [])];
+          const disabled = projectClosed || assignmentUnavailable || !task.updated_at || !transitions[task.status];
+          return (
+            <form key={`${task.id}-${task.updated_at}`} action={saveProductionTask} className="rounded-lg border p-5 space-y-4">
+              <input type="hidden" name="project_id" value={id} />
+              <input type="hidden" name="task_id" value={task.id} />
+              <input type="hidden" name="expected_updated_at" value={task.updated_at || ''} />
+              <h3 className="font-semibold">{format(task.task_type)}</h3>
+              <p className="text-sm">Current status: {format(task.status)}</p>
+              <fieldset disabled={disabled} className="space-y-4">
+                <label className="block">Production Status
+                  <select name="status" defaultValue={task.status} className="w-full">
+                    {allowed.map((status) => <option key={status} value={status}>{format(status)}</option>)}
+                  </select>
                 </label>
-
-                <p className="text-xs text-slate-600">
-                  Assigned staff:{' '}
-                  {task?.assigned_to
-                    ? 'Assigned'
-                    : 'Not assigned'}
-
-                  {task?.updated_at
-                    ? ` · Last updated: ${formatDate(task.updated_at)}`
-                    : ' · Not yet saved'}
-                </p>
-
-                <button
-                  type="submit"
-                  className="rounded-md bg-slate-900 px-5 py-3 text-sm font-semibold text-white"
-                >
-                  Save Production Stage
-                </button>
-              </form>
-            );
-          })}
-        </div>
+                <label className="block">Assigned Specialist
+                  <select name="assigned_to" defaultValue={task.assigned_to || ''} className="w-full">
+                    <option value="">Not assigned</option>
+                    {task.assigned_to && !eligibleSpecialists.some((item) => item.id === task.assigned_to) && <option value={task.assigned_to}>Current assignment (no longer eligible)</option>}
+                    {eligibleSpecialists.map((item) => <option key={item.id} value={item.id}>{item.full_name || item.id}</option>)}
+                  </select>
+                </label>
+                <label className="block">Due Date
+                  <input type="date" name="due_date" defaultValue={task.due_date || ''} className="w-full" />
+                </label>
+                <label className="block">Production Notes (author-visible)
+                  <textarea name="notes" defaultValue={task.notes || ''} maxLength={5000} rows={3} className="w-full" />
+                </label>
+                <button type="submit" className="btn">Save Production Task</button>
+              </fieldset>
+            </form>
+          );
+        })}
       </section>
 
       {/* PROJECT FILES */}
