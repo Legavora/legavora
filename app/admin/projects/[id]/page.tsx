@@ -88,6 +88,29 @@ async function saveProductionTask(formData: FormData) {
   redirect(`/admin/projects/${projectId}?production=${outcome}#production-management`);
 }
 
+function readRecord(value: unknown): Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value)
+    ? value as Record<string, unknown> : {};
+}
+
+function readArray(value: unknown): unknown[] {
+  return Array.isArray(value) ? value : [];
+}
+
+function countLabel(value: unknown): string {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
+    ? String(value) : 'Unavailable';
+}
+
+function blockerLabel(value: unknown): string {
+  if (typeof value === 'string') return value;
+  const item = readRecord(value);
+  if (typeof item.message === 'string') return item.message;
+  if (typeof item.reason === 'string') return item.reason;
+  if (typeof item.code === 'string') return format(item.code);
+  return 'An additional completion requirement needs review.';
+}
+
 export default async function AdminProjectDetails({
   params,
   searchParams,
@@ -119,7 +142,7 @@ export default async function AdminProjectDetails({
   const { data: project, error: projectError } = await db
     .from('projects')
     .select(
-      'id,title,status,stage,author_id,created_at'
+      'id,title,status,stage,author_id,created_at,updated_at'
     )
     .eq('id', id)
     .single();
@@ -127,6 +150,26 @@ export default async function AdminProjectDetails({
   if (projectError || !project) {
     notFound();
   }
+
+  const [progressResult, completionResult] = await Promise.all([
+    db.rpc('get_project_progress', { p_project_id: id }),
+    db.rpc('get_project_completion_status', { p_project_id: id }),
+  ]);
+  const progress = readRecord(progressResult.data);
+  const assessment = readRecord(completionResult.data);
+  const assessmentAvailable = !completionResult.error &&
+    assessment.project_id === id &&
+    typeof assessment.completion_requirements_satisfied === 'boolean' &&
+    typeof assessment.eligible_for_completion === 'boolean';
+  const progressAvailable = !progressResult.error && progress.project_id === id;
+  const percentage = progressAvailable && typeof progress.production_progress_percentage === 'number' &&
+    Number.isFinite(progress.production_progress_percentage) &&
+    progress.production_progress_percentage >= 0 && progress.production_progress_percentage <= 100
+    ? progress.production_progress_percentage : null;
+  const approvalSummary = readRecord(progress.author_approvals);
+  const distributionSummary = readRecord(progress.distribution);
+  const taskSummary = readRecord(progress.production_tasks);
+  const blockers = [...readArray(assessment.blockers), ...readArray(assessment.additional_completion_blockers)];
 
   const { data: serviceScope, error: serviceScopeError } = await db
     .from('project_service_scope')
@@ -388,6 +431,78 @@ export default async function AdminProjectDetails({
         </p>
       </section>
 
+      {/* SECURE PROJECT PROGRESS AND COMPLETION ASSESSMENT */}
+      <section id="project-progress" className="panel space-y-5">
+        <h2>Project Progress and Completion Assessment</h2>
+        <p className="text-sm text-slate-600">Production progress and formal completion are separate measures. Figures below are calculated by the database.</p>
+        {!progressAvailable ? (
+          <p role="alert" className="text-red-700">Production progress is unavailable. Refresh to try again.</p>
+        ) : (
+          <>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+              {[
+                ['Production progress', percentage === null ? 'Unavailable' : `${percentage}%`],
+                ['Completed production tasks', `${countLabel(taskSummary.completed_tasks)} / ${countLabel(taskSummary.total_tasks)}`],
+                ['Author approvals recorded', `${countLabel(approvalSummary.approved)} / ${countLabel(approvalSummary.total_approvals)}`],
+                ['Live distribution records', `${countLabel(distributionSummary.live_records)} / ${countLabel(distributionSummary.total_records)}`],
+              ].map(([label, value]) => (
+                <div key={label} className="rounded-lg border p-4">
+                  <p className="text-sm text-slate-600">{label}</p>
+                  <p className="text-2xl font-semibold">{value}</p>
+                </div>
+              ))}
+            </div>
+            {percentage !== null && <progress className="w-full" max={100} value={percentage} aria-label="Production task progress" />}
+            {progress.planning_mode === 'legacy' && <p className="text-sm text-amber-800">Legacy project: a formal service scope is required before completion.</p>}
+            <p className="text-xs text-slate-500">Approval and distribution counts describe recorded activity, not satisfaction of contractual evidence requirements.</p>
+          </>
+        )}
+        <div className="rounded-lg border p-4 space-y-4">
+          <h3 className="font-semibold">Formal Completion Assessment</h3>
+          {!assessmentAvailable ? (
+            <p role="alert" className="text-red-700">Completion assessment unavailable. Eligibility cannot be confirmed.</p>
+          ) : (
+            <>
+              <p className="font-semibold" role="status">
+                {projectClosed ? 'Project recorded as completed' : assessment.eligible_for_completion === true ? 'Eligible for formal completion' : 'Not yet eligible for formal completion'}
+              </p>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-sm">
+                {[
+                  ['Currently verified services', `${countLabel(assessment.verified_services)} / ${countLabel(assessment.total_services)}`],
+                  ['Incomplete production tasks', countLabel(assessment.incomplete_production_tasks)],
+                  ['Pending deliverable reviews', countLabel(assessment.pending_deliverables)],
+                  ['Unresolved deliverables', countLabel(assessment.unresolved_deliverables)],
+                  ['Unreverified services', countLabel(assessment.unreverified_services)],
+                  ['Invalid approved deliverables', countLabel(assessment.invalid_approved_deliverables)],
+                ].map(([label, value]) => <p key={label}><strong>{label}:</strong> {value}</p>)}
+              </div>
+              {blockers.length > 0 && (
+                <div className="space-y-2">
+                  <h4 className="font-semibold">Completion blockers</h4>
+                  <ul className="list-disc pl-5 space-y-1 text-sm text-amber-900">
+                    {blockers.map((blocker, index) => <li key={index}>{blockerLabel(blocker)}</li>)}
+                  </ul>
+                </div>
+              )}
+              {assessment.eligible_for_completion !== true && blockers.length === 0 && !projectClosed && <p className="text-sm">Review the current lifecycle status and completion requirements.</p>}
+              <div className="space-y-2">
+                <h4 className="font-semibold">Service verification status</h4>
+                {readArray(assessment.services).length === 0 ? <p className="text-sm">No service assessment records available.</p> : readArray(assessment.services).map((value, index) => {
+                  const service = readRecord(value);
+                  const label = typeof service.service_code === 'string' ? format(service.service_code) : 'Registered service';
+                  return <article key={index} className="rounded-md border p-3 space-y-1">
+                    <p className="font-semibold">{label}</p>
+                    <p className="text-sm">{service.verification_current === true ? 'Verification current' : 'Current verification not confirmed'}</p>
+                    {readArray(service.blockers).map((blocker, i) => <p key={i} className="text-sm text-amber-900">{blockerLabel(blocker)}</p>)}
+                  </article>;
+                })}
+              </div>
+              <p className="text-xs text-slate-500">Assessment is read-only and may change as project records are updated. Formal completion is subject to a fresh database check.</p>
+            </>
+          )}
+        </div>
+      </section>
+
       {/* PROJECT SERVICE SCOPE */}
       <section className="panel space-y-5">
         <h2>Project Service Scope</h2>
@@ -412,7 +527,7 @@ export default async function AdminProjectDetails({
                 <p className="text-2xl font-semibold">{scopedServices.length}</p>
               </div>
               <div className="rounded-lg border p-4">
-                <p className="text-sm">Completed Services</p>
+                <p className="text-sm">Recorded Completed Services</p>
                 <p className="text-2xl font-semibold">{completedServices}</p>
               </div>
               <div className="rounded-lg border p-4">
@@ -421,7 +536,7 @@ export default async function AdminProjectDetails({
               </div>
             </div>
             <div className="space-y-2">
-              <p className="font-semibold">Service completion: {serviceProgress}%</p>
+              <p className="font-semibold">Recorded service completion: {serviceProgress}%</p>
               <progress className="w-full" max={100} value={serviceProgress}
                 aria-label="Registered service completion" />
               <p className="text-xs text-slate-500">
