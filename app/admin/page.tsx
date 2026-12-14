@@ -202,6 +202,9 @@ export default async function Admin() {
         <Link href="/admin/support" className="btn">
           Support Centre
         </Link>
+        <Link href="/admin/workforce/management" className="btn">
+          Workforce Management Centre
+        </Link>
         <Link href="/admin/workforce" className="btn">
           Workforce Monitoring
         </Link>
