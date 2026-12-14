@@ -582,6 +582,16 @@ export default async function AdminProjectDetails({
   ]);
   const staffRows = staffResult.data || [];
   const assignmentRows = assignmentResult.data || [];
+  const assignmentHistoryResult = await db.from('project_assignment_events')
+    .select('id,assignment_id,staff_id,actor_id,event_type,previous_value,new_value,created_at')
+    .eq('project_id', id).order('created_at', { ascending: false }).order('id', { ascending: false }).limit(101);
+  const assignmentEvents = (assignmentHistoryResult.data || []).slice(0, 100);
+  const historyActorIds = Array.from(new Set(assignmentEvents.flatMap((event) => [event.actor_id, event.staff_id])));
+  const historyNamesResult = historyActorIds.length
+    ? await db.from('profiles').select('id,full_name').in('id', historyActorIds)
+    : { data: [], error: null };
+  const historyNames = new Map<string, string>((historyNamesResult.data || []).map((person) => [person.id, person.full_name || person.id]));
+
   const assignmentUnavailable = Boolean(assignmentResult.error || staffResult.error);
   const projectClosed = project.status === 'completed' || project.stage === 'completed';
   const canComplete = !projectClosed && assessmentAvailable && typeof project.updated_at === 'string' && completionReady(assessment, id, project.updated_at);
@@ -977,6 +987,33 @@ export default async function AdminProjectDetails({
             <label className="flex gap-2"><input type="checkbox" name="confirm_assignment" value="yes" required/> Confirm new assignment</label>
             <button className="btn" type="submit">Create Assignment</button>
           </form>}
+        </>}
+      </section>
+      <section id="assignment-audit-history" className="panel space-y-4">
+        <h2>Project Assignment Audit History</h2>
+        <p className="text-sm text-slate-600">Read-only history of recorded assignment changes. Earlier assignments may predate the audit system.</p>
+        {assignmentHistoryResult.error ? <p role="alert" className="text-red-700">Assignment history unavailable. Reload to retry.</p> : <>
+          {historyNamesResult.error && <p role="alert" className="text-sm">Names unavailable; account identifiers are shown instead.</p>}
+          {!assignmentEvents.length && <p>No assignment events recorded.</p>}
+          {(assignmentHistoryResult.data || []).length > 100 && <p className="text-sm">Showing the latest 100 events. Older records remain in the database.</p>}
+          {assignmentEvents.map((event) => {
+            const before = readRecord(event.previous_value);
+            const after = readRecord(event.new_value);
+            return <article key={event.id} className="rounded-lg border p-4 space-y-2 text-sm">
+              <h3 className="font-semibold">{format(event.event_type)} · {historyNames.get(event.staff_id) || event.staff_id}</h3>
+              <p>Recorded: {event.created_at}</p>
+              <p>Changed by: {historyNames.get(event.actor_id) || event.actor_id}</p>
+              <p>Responsibility: {typeof after.assignment_role === 'string' ? format(after.assignment_role) : 'Unavailable'}</p>
+              <p>Status: {typeof before.status === 'string' ? format(before.status) : 'No previous status'} → {typeof after.status === 'string' ? format(after.status) : 'Unavailable'}</p>
+              <details className="space-y-2"><summary>Recorded before and after values</summary>
+                <p className="break-all">Assignment ID: {event.assignment_id}</p>
+                <p className="break-all">Actor ID: {event.actor_id}</p>
+                <p className="break-all">Staff ID: {event.staff_id}</p>
+                <h4 className="font-semibold">Before</h4><pre className="whitespace-pre-wrap break-all">{event.previous_value === null ? 'New assignment' : JSON.stringify(event.previous_value, null, 2)}</pre>
+                <h4 className="font-semibold">After</h4><pre className="whitespace-pre-wrap break-all">{JSON.stringify(event.new_value, null, 2)}</pre>
+              </details>
+            </article>;
+          })}
         </>}
       </section>
       <section id="specialist-recommendations" className="panel space-y-4">
