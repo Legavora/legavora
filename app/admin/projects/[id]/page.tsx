@@ -6,7 +6,6 @@ import ServiceEvidenceManagement from '@/components/ServiceEvidenceManagement';
 import AdminRevisionUpload from '@/components/AdminRevisionUpload';
 import AdminProofUpload from '@/components/AdminProofUpload';
 import ProjectMessages from '@/components/ProjectMessages';
-import ProjectStaffAssignments from '@/components/ProjectStaffAssignments';
 import ManagementDeliverableReview from '@/components/ManagementDeliverableReview';
 import DistributionManagement from '@/components/DistributionManagement';
 import AdminInvoiceCreate from '@/components/AdminInvoiceCreate';
@@ -18,7 +17,7 @@ export const dynamic = 'force-dynamic';
 
 type Props = {
   params: Promise<{ id: string }>;
-  searchParams: Promise<{ production?: string; verification?: string; reopening?: string; resolution?: string; completion?: string }>;
+  searchParams: Promise<{ production?: string; verification?: string; reopening?: string; resolution?: string; completion?: string; assignment?: string; recommend?: string }>;
 };
 
 type ReviewRecord = {
@@ -54,6 +53,38 @@ const transitions: Record<string, string[]> = {
   on_hold: ['not_started', 'in_progress', 'awaiting_review', 'revision_required'],
   completed: ['revision_required'],
 };
+
+const staffRoles = ['project_manager', 'editor', 'proofreader', 'formatter', 'cover_designer', 'publishing_specialist'];
+
+async function saveAssignment(formData: FormData) {
+  'use server';
+  const field = (name: string) => String(formData.get(name) || '').trim();
+  const projectId = field('project_id');
+  const staffId = field('staff_id');
+  const assignmentId = field('assignment_id');
+  const role = field('assignment_role');
+  const status = field('status');
+  const version = field('expected_project_updated_at');
+  const notes = field('notes');
+  const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+  if (!uuid.test(projectId)) throw new Error('Invalid project identifier');
+  const destination = `/admin/projects/${projectId}`;
+  if (!uuid.test(staffId) || (assignmentId && !uuid.test(assignmentId)) || !staffRoles.includes(role) || !['active','completed','removed'].includes(status) || !Number.isFinite(Date.parse(version)) || notes.length > 5000 || field('confirm_assignment') !== 'yes') redirect(`${destination}?assignment=invalid#staff-allocation`);
+  const { db, user } = await currentUser();
+  if (!user) redirect('/login');
+  const { data: profile, error: profileError } = await db.from('profiles').select('role').eq('id', user.id).single();
+  if (profileError || !profile || !['admin','manager'].includes(profile.role)) throw new Error('Management authorization required');
+  const { data, error } = await db.rpc('save_project_staff_assignment', {
+    p_project_id: projectId, p_staff_id: staffId, p_assignment_role: role,
+    p_expected_project_updated_at: version, p_assignment_id: assignmentId || null,
+    p_status: status, p_notes: notes || null,
+  });
+  const result = readRecord(data);
+  const outcome = error ? (['PT409','40001','40P01'].includes(error.code) ? 'conflict' : 'rejected') : result.project_id === projectId && result.staff_id === staffId && result.status === status && result.assignment_role === role ? 'saved' : 'unconfirmed';
+  revalidatePath(destination);
+  revalidatePath('/admin');
+  redirect(`${destination}?assignment=${outcome}#staff-allocation`);
+}
 
 async function saveProductionTask(formData: FormData) {
   'use server';
@@ -296,7 +327,7 @@ export default async function AdminProjectDetails({
   searchParams,
 }: Props) {
   const { id } = await params;
-  const { production, verification, reopening, resolution, completion } = await searchParams;
+  const { production, verification, reopening, resolution, completion, assignment, recommend } = await searchParams;
   const { db, user } = await currentUser();
 
   if (!user) {
@@ -545,17 +576,22 @@ export default async function AdminProjectDetails({
     redirect(signed.signedUrl);
   }
 
-  const { data: activeAssignments, error: assignmentLoadError } = await db
-    .from('project_assignments').select('staff_id').eq('project_id', id).eq('status', 'active');
-  const eligibleIds = Array.from(new Set((activeAssignments || []).map((item) => item.staff_id)));
-  const eligibleResult = eligibleIds.length && !assignmentLoadError
-    ? await db.from('profiles').select('id,full_name').eq('role', 'specialist').in('id', eligibleIds)
-    : { data: [], error: null };
-  const eligibleSpecialists = eligibleResult.data || [];
-  const assignmentUnavailable = Boolean(assignmentLoadError || eligibleResult.error);
+  const [assignmentResult, staffResult] = await Promise.all([
+    db.from('project_assignments').select('id,staff_id,assignment_role,status,notes,assigned_at,completed_at').eq('project_id', id).order('assigned_at', { ascending: false }),
+    db.from('profiles').select('id,full_name,role').in('role', ['manager','specialist']).order('full_name'),
+  ]);
+  const staffRows = staffResult.data || [];
+  const assignmentRows = assignmentResult.data || [];
+  const assignmentUnavailable = Boolean(assignmentResult.error || staffResult.error);
   const projectClosed = project.status === 'completed' || project.stage === 'completed';
   const canComplete = !projectClosed && assessmentAvailable && typeof project.updated_at === 'string' && completionReady(assessment, id, project.updated_at);
   const registeredTasks = [...(productionTasks || [])].sort((a, b) => a.task_type.localeCompare(b.task_type));
+  const selectedTask = registeredTasks.find((task) => task.id === recommend && task.status !== 'completed');
+  const recommendationResult = selectedTask && !projectClosed ? await db.rpc('get_task_specialist_recommendations', { p_task_id: selectedTask.id, p_limit: 100, p_include_ineligible: true }) : null;
+  const recommendation = readRecord(recommendationResult?.data);
+  const recommendationAvailable = Boolean(selectedTask && recommendationResult && !recommendationResult.error && recommendation.recommendation_version === '1.1' && recommendation.project_id === id && recommendation.task_id === selectedTask.id && recommendation.task_updated_at === selectedTask.updated_at && recommendation.project_updated_at === project.updated_at && Array.isArray(recommendation.recommendations));
+  const ranked = recommendationAvailable ? readArray(recommendation.recommendations).map(readRecord) : [];
+  const directCandidates = ranked.filter((row) => typeof row.specialist_id === 'string' && readRecord(row.eligibility_assessment).eligible_for_direct_task_allocation === true);
 
   const evidenceResult = scopedServices.length && !serviceScopeError
     ? await db.from('project_service_evidence')
@@ -913,7 +949,60 @@ export default async function AdminProjectDetails({
       </section>
 
       {/* PROJECT STAFF ASSIGNMENTS */}
-      <ProjectStaffAssignments projectId={id} />
+      <section id="staff-allocation" className="panel space-y-5">
+        <h2>Secure Project Staff Allocation</h2>
+        <p className="text-sm">Management controls assignments. The database validates capacity and protects outstanding work. Reload after each change.</p>
+        {assignment && <p role="status" className={assignment === 'saved' ? 'text-green-700' : 'text-red-700'}>{assignment === 'saved' ? 'Assignment saved.' : assignment === 'conflict' ? 'Assignment conflicts with current records or workload. Review before retrying.' : 'Assignment rejected or not confirmed. Review current records.'}</p>}
+        {assignmentUnavailable ? <p role="alert">Staff records unavailable.</p> : <>
+          {!assignmentRows.length && <p>No project assignments recorded.</p>}
+          {assignmentRows.map((row) => <article key={row.id} className="border rounded-lg p-4 space-y-3">
+            <h3>{staffRows.find((staff) => staff.id === row.staff_id)?.full_name || row.staff_id} · {format(row.assignment_role)}</h3>
+            <p>{format(row.status)} · Assigned {formatDate(row.assigned_at)}</p>
+            {row.completed_at && <p>Completed {formatDate(row.completed_at)}</p>}
+            {projectClosed ? <p>{row.notes}</p> : <form action={saveAssignment} className="space-y-3" key={`${row.id}-${project.updated_at}`}>
+              <input type="hidden" name="project_id" value={id}/><input type="hidden" name="staff_id" value={row.staff_id}/><input type="hidden" name="assignment_id" value={row.id}/><input type="hidden" name="assignment_role" value={row.assignment_role}/><input type="hidden" name="expected_project_updated_at" value={project.updated_at}/>
+              <label className="block">Status<select name="status" defaultValue={row.status}>{(row.status === 'active' ? ['active','completed','removed'] : [row.status,'active']).map((status) => <option key={status} value={status}>{format(status)}</option>)}</select></label>
+              <label className="block">Assignment notes<textarea name="notes" defaultValue={row.notes || ''} maxLength={5000} className="w-full"/></label>
+              <label className="flex gap-2"><input type="checkbox" name="confirm_assignment" value="yes" required/> Confirm assignment change</label>
+              <button className="btn" type="submit">Save Assignment</button>
+            </form>}
+          </article>)}
+          {!projectClosed && <form action={saveAssignment} className="border rounded-lg p-4 space-y-3">
+            <h3>Create Project Assignment</h3>
+            <input type="hidden" name="project_id" value={id}/><input type="hidden" name="expected_project_updated_at" value={project.updated_at}/><input type="hidden" name="status" value="active"/>
+            <label className="block">Staff member<select name="staff_id" required defaultValue=""><option value="">Select staff</option>{staffRows.map((staff) => <option key={staff.id} value={staff.id}>{staff.full_name || staff.id} · {format(staff.role)}</option>)}</select></label>
+            <label className="block">Responsibility<select name="assignment_role" required defaultValue=""><option value="">Select role</option>{staffRoles.map((role) => <option key={role} value={role}>{format(role)}</option>)}</select></label>
+            <p className="text-xs">Managers may only receive the project manager role. Specialists require configured availability and capacity.</p>
+            <label className="block">Notes<textarea name="notes" maxLength={5000} className="w-full"/></label>
+            <label className="flex gap-2"><input type="checkbox" name="confirm_assignment" value="yes" required/> Confirm new assignment</label>
+            <button className="btn" type="submit">Create Assignment</button>
+          </form>}
+        </>}
+      </section>
+      <section id="specialist-recommendations" className="panel space-y-4">
+        <h2>Intelligent Specialist Recommendations</h2>
+        <p className="text-sm">Choose an outstanding task to assess specialists. Scores are rule-based, not a guarantee of performance. No automatic allocation is performed.</p>
+        {!projectClosed && registeredTasks.filter((task) => task.status !== 'completed').map((task) => <Link key={task.id} className="block underline" href={`/admin/projects/${id}?recommend=${task.id}#specialist-recommendations`}>{format(task.task_type)}</Link>)}
+        {selectedTask && !recommendationAvailable && <p role="alert">Assessment unavailable or stale. Reload the selected task.</p>}
+        {recommendationAvailable && <>
+          <h3>{format(selectedTask!.task_type)}</h3>
+          <p>Qualified: {countLabel(recommendation.eligible_specialists)} · Excluded: {countLabel(recommendation.ineligible_specialists)}</p>
+          {ranked.map((row, index) => {
+            const assessment = readRecord(row.eligibility_assessment);
+            const capacity = readRecord(assessment.capacity_assessment);
+            const compatibility = readRecord(assessment.assignment_compatibility);
+            return <article key={index} className="border rounded-lg p-4 space-y-2">
+              <h4 className="font-semibold">{String(row.specialist_name || row.specialist_id)} · {String(row.recommendation_score)} / 100</h4>
+              <p>{assessment.eligible_for_direct_task_allocation === true ? 'Eligible for direct allocation' : 'Compatible project assignment required'}</p>
+              <p>Availability: {format(String(capacity.availability_status || 'unknown'))} · Remaining projects: {countLabel(capacity.remaining_project_capacity)} · Remaining tasks: {countLabel(capacity.remaining_task_capacity)}</p>
+              <p>Compatible roles: {readArray(compatibility.compatible_assignment_roles).map(String).map(format).join(', ') || 'Unavailable'}</p>
+              <details><summary>Professional expertise</summary>{readArray(assessment.skill_details).map((value, i) => { const skill = readRecord(value); return <p key={i}>{format(String(skill.skill_code))}: {String(skill.specialist_proficiency || 'Not verified')} (minimum {String(skill.minimum_proficiency)})</p>; })}</details>
+            </article>;
+          })}
+          <details><summary>Excluded specialists (returned results)</summary>{readArray(recommendation.excluded_specialists).map((value, index) => { const row = readRecord(value); return <article key={index} className="border p-3"><h4>{String(row.specialist_name || row.specialist_id)}</h4>{readArray(row.blockers).map((blocker, i) => <p key={i}>{blockerLabel(blocker)}</p>)}</article>; })}</details>
+          <p className="text-xs">Up to 100 results per group. Create a compatible assignment above if required, then reassess the task. Use the production task form below to allocate.</p>
+        </>}
+      </section>
 
       {/* STAFF PRODUCTION DELIVERABLES */}
       <ManagementDeliverableReview deliverables={managementDeliverables} />
@@ -970,6 +1059,7 @@ export default async function AdminProjectDetails({
         {!registeredTasks.length && <p>No production tasks registered. Legacy plan creation requires a separate controlled operation.</p>}
         {registeredTasks.map((task) => {
           const allowed = [task.status, ...(transitions[task.status] || [])];
+          const eligibleSpecialists = selectedTask?.id === task.id ? directCandidates : [];
           const disabled = projectClosed || assignmentUnavailable || !task.updated_at || !transitions[task.status];
           return (
             <form key={`${task.id}-${task.updated_at}`} action={saveProductionTask} className="rounded-lg border p-5 space-y-4">
@@ -984,11 +1074,12 @@ export default async function AdminProjectDetails({
                     {allowed.map((status) => <option key={status} value={status}>{format(status)}</option>)}
                   </select>
                 </label>
-                <label className="block">Assigned Specialist
+                <p className="text-xs">{selectedTask?.id === task.id && recommendationAvailable ? "Current eligible recommendations loaded." : "Select this task in Specialist Recommendations before choosing a new specialist."}</p>
+                 <label className="block">Assigned Specialist
                   <select name="assigned_to" defaultValue={task.assigned_to || ''} className="w-full">
                     <option value="">Not assigned</option>
-                    {task.assigned_to && !eligibleSpecialists.some((item) => item.id === task.assigned_to) && <option value={task.assigned_to}>Current assignment (no longer eligible)</option>}
-                    {eligibleSpecialists.map((item) => <option key={item.id} value={item.id}>{item.full_name || item.id}</option>)}
+                    {task.assigned_to && !eligibleSpecialists.some((item) => item.specialist_id === task.assigned_to) && <option value={task.assigned_to}>Current assignment (retained)</option>}
+                    {eligibleSpecialists.map((item) => <option key={String(item.specialist_id)} value={String(item.specialist_id)}>{String(item.specialist_name || item.specialist_id)}</option>)}
                   </select>
                 </label>
                 <label className="block">Due Date
