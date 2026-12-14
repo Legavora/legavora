@@ -54,7 +54,7 @@ export default async function WorkforcePage() {
     <p className="eyebrow">LEGAVORA OPERATIONS</p>
     <h1 className="heading text-4xl mt-3">Workforce Monitoring</h1>
     <p className="text-slate-600 mt-3">Management oversight of specialist capacity, production risks, deadlines and availability.</p>
-    <nav className="flex flex-wrap gap-4 mt-6"><Link className="btn" href="/admin">Administration</Link><Link className="btn" href="/admin/workforce">Refresh monitoring</Link>{[['overview','Overview'],['specialists','Specialists'],['risks','Risks'],['deadlines','Deadlines'],['availability','Availability']].map(([id,label])=><a key={id} href={`#${id}`} className="btn">{label}</a>)}</nav>
+    <nav className="flex flex-wrap gap-4 mt-6"><Link className="btn" href="/admin">Administration</Link><Link className="btn" href="/admin/workforce">Refresh monitoring</Link><Link className="btn" href="/admin/workforce/productivity">Productivity Analytics</Link>{[['overview','Overview'],['specialists','Specialists'],['risks','Risks'],['deadlines','Deadlines'],['availability','Availability']].map(([id,label])=><a key={id} href={`#${id}`} className="btn">{label}</a>)}</nav>
     <p className="mt-5 text-sm text-slate-500">Read-only, on-demand assessments. Sections are calculated separately and may reflect slightly different snapshots. No assignments or availability settings are changed automatically.</p>
     <section id="overview" className="mt-12 scroll-mt-8"><h2 className="heading text-3xl">Workforce overview</h2>
     {!workloadOK ? <Unavailable/> : <><p className="text-sm text-slate-500 mt-2">Calculated: {dateTime(workload.generated_at)}</p>
