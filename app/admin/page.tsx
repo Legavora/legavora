@@ -208,6 +208,9 @@ export default async function Admin() {
         <Link href="/admin/workforce" className="btn">
           Workforce Monitoring
         </Link>
+        <Link href="/admin/finance" className="btn">
+          Financial Management
+        </Link>
         {profile.role === 'admin' && (
           <Link href="/admin/staff" className="btn">
             Manage Staff
@@ -280,12 +283,18 @@ export default async function Admin() {
                   expectedUpdatedAt={project.updated_at ?? undefined}
                 />
 
-                <div className="mt-5">
+                <div className="mt-5 flex flex-wrap gap-4">
                   <Link
                     href={`/admin/projects/${project.id}`}
                     className="text-sm font-semibold underline text-[#a67c36]"
                   >
                     View Project Details
+                  </Link>
+                  <Link
+                    href={`/admin/finance/projects/${project.id}`}
+                    className="text-sm font-semibold underline text-[#a67c36]"
+                  >
+                    View Project Finances
                   </Link>
                 </div>
               </div>
@@ -304,9 +313,17 @@ export default async function Admin() {
           Invoice Management
         </h2>
 
-        <p className="text-slate-600 mt-3 mb-6">
+        <p className="text-slate-600 mt-3">
           Create and manage service invoices for
           registered Legavora authors.
+        </p>
+        <p className="text-sm text-slate-600 mt-3 mb-6">
+          For projects with an agreed payment plan, use{' '}
+          <Link href="/admin/finance" className="font-semibold underline text-[#a67c36]">
+            Financial Management
+          </Link>{' '}
+          to issue or allocate milestone invoices. Standalone and
+          unplanned project invoices continue through the existing workflow.
         </p>
 
         {authorsResult.error || projectsResult.error ? (
