@@ -42,9 +42,32 @@ async function saveSchedule(projectId: string, milestoneId: string, version: str
   redirect(`${destination}?schedule=${outcome}#milestone-${milestoneId}`);
 }
 
-export default async function MilestoneManagementPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ schedule?: string }> }) {
+async function verifyMilestone(projectId: string, milestoneId: string, version: string, formData: FormData) {
+  'use server';
+  if (!uuid.test(projectId) || !uuid.test(milestoneId)) throw new Error('Invalid milestone identifier');
+  const destination = `/admin/projects/${projectId}/milestones`;
+  const raw = formData.get('verification_notes');
+  const notes = typeof raw === 'string' ? raw.trim() : '';
+  if (!notes || notes.length > 5000 || !Number.isFinite(Date.parse(version)) || formData.get('confirm_verification') !== 'yes') redirect(`${destination}?approval=invalid#milestone-${milestoneId}`);
+  const { db, user } = await currentUser();
+  if (!user) redirect('/login');
+  const { data: profile, error: profileError } = await db.from('profiles').select('role').eq('id', user.id).single();
+  if (profileError || !profile || !['admin', 'manager'].includes(profile.role)) throw new Error('Management authorization required');
+  const { data, error } = await db.rpc('verify_project_milestone', {
+    p_project_id: projectId, p_milestone_id: milestoneId, p_expected_project_updated_at: version, p_verification_notes: notes,
+  });
+  const result = record(data);
+  const outcome = error ? (['PT409', '40001', '40P01'].includes(error.code) ? 'conflict' : 'rejected') : result.project_id === projectId && result.milestone_id === milestoneId && typeof result.verification_id === 'string' && uuid.test(result.verification_id) && typeof result.verified_at === 'string' && Number.isFinite(Date.parse(result.verified_at)) && result.service_completion_performed === false ? 'saved' : 'unconfirmed';
+  revalidatePath(destination);
+  revalidatePath(`/admin/projects/${projectId}`);
+  revalidatePath(`/dashboard/projects/${projectId}`);
+  revalidatePath('/admin');
+  redirect(`${destination}?approval=${outcome}#milestone-${milestoneId}`);
+}
+
+export default async function MilestoneManagementPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ schedule?: string; approval?: string }> }) {
   const { id } = await params;
-  const { schedule } = await searchParams;
+  const { schedule, approval } = await searchParams;
   const { db, user } = await currentUser();
   if (!user) redirect('/login');
   const { data: profile, error: profileError } = await db.from('profiles').select('role').eq('id', user.id).single();
@@ -85,6 +108,7 @@ export default async function MilestoneManagementPage({ params, searchParams }: 
       <p className="text-xs text-slate-600">Progress counts completed distinct tasks, not estimated effort. Milestone verification is separate from service verification and final project closure.</p>
       <details className="text-sm"><summary>Dependency integrity diagnostics</summary><pre className="whitespace-pre-wrap break-words">{JSON.stringify(integrity, null, 2)}</pre></details></section>
       <section className="panel space-y-4"><h2>Project Milestones</h2>
+      {approval && <p role="status" className={approval === 'saved' ? 'text-green-700' : 'text-red-700'}>{approval === 'saved' ? 'Milestone verification recorded. Review the refreshed current verification status below.' : approval === 'conflict' ? 'Project or evidence changed, prerequisites are outstanding, or verification already exists. Review current records before retrying.' : approval === 'invalid' ? 'Provide verification notes and explicit confirmation.' : 'Verification rejected or unconfirmed. Review current records before retrying.'}</p>}
       {schedule && <p role="status" className={schedule === 'saved' ? 'text-green-700' : 'text-red-700'}>{schedule === 'saved' ? 'Milestone schedule saved.' : schedule === 'conflict' ? 'Project changed or is closed. Review current records before retrying.' : schedule === 'invalid' ? 'Check dates and confirmation.' : 'Schedule update rejected or unconfirmed. Review current records before retrying.'}</p>}{!rows.length && <p>No milestones registered for this project.</p>}
       {rows.map(row => { const p = record(row.progress), d = record(row.deadline), v = record(row.verification); const progress = percent(p.production_progress_percentage); return <article id={`milestone-${String(p.milestone_id)}`} key={String(p.milestone_id)} className="rounded-lg border p-5 space-y-3">
         <div className="flex flex-wrap justify-between gap-2"><h3 className="font-semibold">{String(p.title)}</h3><span className={v.currently_verified === true ? 'text-green-700 font-semibold' : v.verification_state === 'reverification_required' ? 'text-red-700 font-semibold' : 'text-slate-700'}>{label(v.verification_state)}</span></div>
@@ -103,6 +127,16 @@ export default async function MilestoneManagementPage({ params, searchParams }: 
           <label className="flex items-start gap-2 text-sm"><input type="checkbox" name="confirm_schedule" value="yes" required/><span>I confirm these schedule changes.</span></label>
           <button type="submit" className="btn">Save milestone schedule</button>
         </form> : <p className="text-sm text-slate-600">Schedule editing unavailable for this milestone.</p>}
+        <div className="rounded-lg border p-4 space-y-3">
+          <h4 className="font-semibold">Formal milestone verification</h4>
+          {closed ? <p className="text-sm">Closed project: historical verification information is read-only.</p> : v.currently_verified === true ? <p className="text-green-700 text-sm">Current production evidence matches the recorded verification.</p> : canSchedule && uuid.test(String(p.milestone_id)) && v.ready_for_verification === true && p.ready_for_management_review === true && v.currently_verified === false && (v.verification_state === 'ready_for_verification' || (v.verification_state === 'reverification_required' && v.snapshot_matches === false)) ? <form action={verifyMilestone.bind(null, id, String(p.milestone_id), version)} key={`verify-${String(p.milestone_id)}-${version}`} className="space-y-3">
+            <p className="text-sm">{v.verification_state === 'reverification_required' ? 'Previous approval is no longer current. Review the changed production evidence before recording a new verification.' : 'Production and prerequisite verification requirements are satisfied. Review the work before approving.'}</p>
+            <label className="block text-sm">Management verification notes<textarea name="verification_notes" required maxLength={5000} rows={4} className="w-full" placeholder="Document the production work and evidence reviewed."/></label>
+            <label className="flex items-start gap-2 text-sm"><input type="checkbox" name="confirm_verification" value="yes" required/><span>I confirm that I have reviewed the current milestone work and authorize formal milestone verification.</span></label>
+            <button type="submit" className="btn">{v.verification_state === 'reverification_required' ? 'Reverify milestone' : 'Verify milestone'}</button>
+          </form> : <p className="text-sm text-slate-600">Verification unavailable. Review production readiness, prerequisite approvals and current evidence before retrying.</p>}
+          <p className="text-xs text-slate-600">Milestone verification preserves prior approval records. It does not verify service completion or close the project.</p>
+        </div>
       </article>; })}</section>
     </>}
   </main>;
