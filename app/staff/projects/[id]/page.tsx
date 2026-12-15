@@ -331,6 +331,16 @@ export default async function StaffProjectPage({
         .order('created_at', { ascending: false })
     : null;
 
+  const milestoneResult = profile.role === 'specialist'
+    ? await db.rpc('get_my_specialist_project_milestones', { p_project_id: projectId })
+    : null;
+  type PersonalTask = { task_id: string; task_type: string; status: string; due_date: string | null };
+  type PersonalMilestone = { milestone_id: string; title: string; planned_start_date: string | null; due_date: string | null; currently_verified: boolean; verification_state: string; deadline_classification: string; my_tasks: PersonalTask[] };
+  const payload = milestoneResult?.data;
+  const validDate = (v: unknown) => v === null || (typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v) && Number.isFinite(Date.parse(v)));
+  const milestones: PersonalMilestone[] | null = !milestoneResult?.error && payload?.timeline_version === '1.0' && payload.project_id === projectId && payload.specialist_id === user.id && Array.isArray(payload.milestones) && payload.milestones.every((m: PersonalMilestone) => m && typeof m.milestone_id === 'string' && typeof m.title === 'string' && typeof m.currently_verified === 'boolean' && typeof m.verification_state === 'string' && typeof m.deadline_classification === 'string' && validDate(m.planned_start_date) && validDate(m.due_date) && Array.isArray(m.my_tasks) && m.my_tasks.length > 0 && m.my_tasks.every(t => t && typeof t.task_id === 'string' && typeof t.task_type === 'string' && typeof t.status === 'string' && validDate(t.due_date))) ? payload.milestones : null;
+  const targetDate = (v: string | null) => v ? dateLabel(v) : 'Not scheduled';
+
   const documentGroups = [
     {
       title: 'Manuscripts',
@@ -490,6 +500,28 @@ export default async function StaffProjectPage({
           ))}
         </div>
       </section>
+
+      {profile.role === 'specialist' && (
+        <section id="my-milestones" className="panel mt-10 space-y-5 scroll-mt-6" aria-labelledby="milestone-heading">
+          <p className="eyebrow">YOUR PRODUCTION SCHEDULE</p>
+          <h2 id="milestone-heading" className="heading text-3xl">My Project Milestones</h2>
+          <p className="text-sm text-slate-600">Only milestones containing your compatible assigned tasks are shown. Management verification applies to the milestone as a whole, not just your tasks.</p>
+          <Link href="/staff/tasks" className="btn inline-flex">Open My Production Tasks</Link>
+          {milestones === null ? <p role="alert" className="text-sm text-red-700">Milestone information is temporarily unavailable. Please refresh.</p> : milestones.length === 0 ? <p className="text-sm text-slate-600">No milestones currently contain production tasks assigned to you.</p> : milestones.map(m => {
+            const completed = m.my_tasks.filter(t => t.status === 'completed').length;
+            return <article key={m.milestone_id} className="rounded-lg border p-5 space-y-3">
+              <h3 className="font-semibold text-lg">{m.title}</h3>
+              <p className="text-sm">Management verification: {m.currently_verified ? 'Verified' : readable(m.verification_state)}</p>
+              <p className="text-sm">Milestone verification deadline: {readable(m.deadline_classification)}</p>
+              <dl className="grid gap-3 sm:grid-cols-2 text-sm"><div><dt>Planned start</dt><dd>{targetDate(m.planned_start_date)}</dd></div><div><dt>Target due date</dt><dd>{targetDate(m.due_date)}</dd></div></dl>
+              <p className="text-sm font-semibold">My tasks completed: {completed} of {m.my_tasks.length}</p>
+              <progress className="w-full" max={m.my_tasks.length} value={completed} aria-label={`${m.title}: personal task completion`} />
+              {m.my_tasks.map(t => <div key={t.task_id} className="border-t pt-3 text-sm"><p className="font-medium">{readable(t.task_type)}</p><p>{readable(t.status)} · Due: {targetDate(t.due_date)}</p></div>)}
+            </article>;
+          })}
+          <p className="text-xs text-slate-500">Dates are reported in UTC. This schedule is read-only; use My Production Tasks for permitted task updates.</p>
+        </section>
+      )}
 
       <section className="mt-12">
         <p className="eyebrow">
