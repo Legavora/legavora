@@ -211,6 +211,9 @@ export default async function Dashboard() {
         </div>
 
         <div className="flex flex-wrap items-center gap-3">
+          <Link href="/dashboard/finance" className="btn">
+            My Finances
+          </Link>
           <NotificationBell />
           <Logout />
         </div>
@@ -405,13 +408,11 @@ export default async function Dashboard() {
       <div className="grid md:grid-cols-2 gap-5 mt-5">
         {projects?.length ? (
           projects.map((project) => (
-            <Link
-              href={`/dashboard/projects/${project.id}`}
-              className="panel hover:border-gold"
-              key={project.id}
-            >
+            <article className="panel hover:border-gold" key={project.id}>
               <h3 className="font-serif text-2xl">
-                {project.title}
+                <Link href={`/dashboard/projects/${project.id}`} className="hover:underline">
+                  {project.title}
+                </Link>
               </h3>
 
               <p className="mt-3 text-slate-600">
@@ -421,7 +422,16 @@ export default async function Dashboard() {
               <p className="text-slate-600">
                 Stage: {readable(project.stage)}
               </p>
-            </Link>
+
+              <div className="mt-5 flex flex-wrap gap-4">
+                <Link href={`/dashboard/projects/${project.id}`} className="text-sm font-semibold underline text-[#a67c36]">
+                  View project
+                </Link>
+                <Link href={`/dashboard/finance?project=${encodeURIComponent(project.id)}`} className="text-sm font-semibold underline text-[#a67c36]">
+                  View project finances
+                </Link>
+              </div>
+            </article>
           ))
         ) : (
           <div className="panel">
@@ -512,6 +522,9 @@ export default async function Dashboard() {
             payment status and download your
             financial documents.
           </p>
+          <Link href="/dashboard/finance" className="inline-block text-sm font-semibold underline text-[#a67c36]">
+            View payment plans, verified payments and outstanding balances
+          </Link>
         </div>
 
         <div className="grid gap-4">
