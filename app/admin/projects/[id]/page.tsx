@@ -313,9 +313,17 @@ async function completeProject(formData: FormData) {
   redirect(`${destination}?completion=${outcome}#final-project-completion`);
 }
 
+function milestoneGateAvailable(assessment: Record<string, unknown>) {
+  return assessment.milestone_gate_version === '1.0' &&
+    typeof assessment.unverified_milestones === 'number' &&
+    Number.isSafeInteger(assessment.unverified_milestones) && assessment.unverified_milestones >= 0 &&
+    typeof assessment.milestone_integrity_satisfied === 'boolean';
+}
+
 function completionReady(assessment: Record<string, unknown>, projectId: string, version: string) {
   return assessment.project_id === projectId && assessment.project_updated_at === version &&
-    assessment.validation_version === '1.1' && assessment.project_status === 'in_progress' &&
+    assessment.validation_version === '1.1' && milestoneGateAvailable(assessment) &&
+    assessment.unverified_milestones === 0 && assessment.milestone_integrity_satisfied === true && assessment.project_status === 'in_progress' &&
     assessment.project_stage !== 'completed' && assessment.completion_requirements_satisfied === true &&
     assessment.eligible_for_completion === true && assessment.additional_integrity_requirements_satisfied === true &&
     Array.isArray(assessment.blockers) && assessment.blockers.length === 0 &&
@@ -369,7 +377,9 @@ export default async function AdminProjectDetails({
   const progress = readRecord(progressResult.data);
   const assessment = readRecord(completionResult.data);
   const assessmentAvailable = !completionResult.error &&
-    assessment.project_id === id &&
+    assessment.project_id === id && assessment.project_updated_at === project.updated_at &&
+    assessment.validation_version === '1.1' && milestoneGateAvailable(assessment) &&
+    Array.isArray(assessment.blockers) && Array.isArray(assessment.additional_completion_blockers) &&
     typeof assessment.completion_requirements_satisfied === 'boolean' &&
     typeof assessment.eligible_for_completion === 'boolean';
   const progressAvailable = !progressResult.error && progress.project_id === id;
@@ -659,6 +669,7 @@ export default async function AdminProjectDetails({
 
         <p>Administrator Project Management</p>
         <div className="flex flex-wrap gap-3">
+          <Link href="#quality-assurance" className="btn">Quality Assurance Centre</Link>
           <Link href={`/admin/projects/${id}/milestones`} className="btn">
             Milestone Management Centre
           </Link>
@@ -740,6 +751,8 @@ export default async function AdminProjectDetails({
                   ['Unresolved deliverables', countLabel(assessment.unresolved_deliverables)],
                   ['Unreverified services', countLabel(assessment.unreverified_services)],
                   ['Invalid approved deliverables', countLabel(assessment.invalid_approved_deliverables)],
+                  ['Unverified applicable milestones', countLabel(assessment.unverified_milestones)],
+                  ['Milestone integrity', assessment.milestone_integrity_satisfied === true ? 'Satisfied' : 'Requires review'],
                 ].map(([label, value]) => <p key={label}><strong>{label}:</strong> {value}</p>)}
               </div>
               {blockers.length > 0 && (
@@ -769,6 +782,47 @@ export default async function AdminProjectDetails({
         </div>
       </section>
 
+      {/* CENTRALIZED QUALITY ASSURANCE */}
+      <section id="quality-assurance" className="panel space-y-5">
+        <h2>Project Quality Assurance Centre</h2>
+        <p className="text-sm text-slate-600">Review database-assessed completion requirements and navigate to the existing corrective workflows. This centre does not automatically approve work or close projects.</p>
+        {!assessmentAvailable ? <p role="alert" className="text-red-700">A current quality assessment with milestone enforcement could not be confirmed. Reload the project before attempting formal closure.</p> : <>
+          <div className="rounded-lg border p-4 space-y-2">
+            <p className="font-semibold">{projectClosed ? 'Recorded closed lifecycle — historical assessment only' : canComplete ? 'Current assessment permits formal completion' : 'Formal completion requirements remain outstanding'}</p>
+            <p className="text-sm">Milestone mapping and dependency integrity: {assessment.milestone_integrity_satisfied === true ? 'Satisfied' : 'Requires investigation'}</p>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+            {[
+              ['Incomplete production tasks', assessment.incomplete_production_tasks, '#production-management'],
+              ['Pending deliverable reviews', assessment.pending_deliverables, '#deliverable-review'],
+              ['Unresolved deliverables', assessment.unresolved_deliverables, '#deliverable-resolution'],
+              ['Invalid approved deliverables', assessment.invalid_approved_deliverables, '#deliverable-review'],
+              ['Services requiring reverification', assessment.unreverified_services, '#service-reopening'],
+              ['Applicable milestones requiring verification', assessment.unverified_milestones, `/admin/projects/${id}/milestones`],
+            ].map(([label, value, href]) => <article key={String(label)} className="rounded-lg border p-4 space-y-2">
+              <h3 className="font-semibold text-sm">{String(label)}</h3>
+              <p className="text-2xl font-semibold">{countLabel(value)}</p>
+              <Link href={String(href)} className="underline text-sm">Review records</Link>
+            </article>)}
+          </div>
+          {blockers.length > 0 && <div className="rounded-lg border p-4 space-y-2"><h3 className="font-semibold">Database-reported completion blockers</h3><ul className="list-disc pl-5 space-y-1 text-sm">{blockers.map((blocker, index) => <li key={index}>{blockerLabel(blocker)}</li>)}</ul></div>}
+          {!projectClosed && !canComplete && blockers.length === 0 && <p className="text-sm">Review lifecycle status and refresh the assessment. Absence of listed blockers alone does not establish eligibility.</p>}
+        </>}
+        <div className="rounded-lg border p-4 space-y-3">
+          <h3 className="font-semibold">Review and evidence workflows</h3>
+          <p className="text-sm">Author proof correction decisions in loaded records: {proofApprovals?.filter((row) => ['corrections_requested', 'changes_requested'].includes(row.status)).length ?? 0}. Historical decisions may have been superseded; this count is not a completion gate.</p>
+          <div className="flex flex-wrap gap-3 text-sm">
+            <Link href="#editorial-review" className="underline">Editorial review history</Link>
+            <Link href="#author-proof-decisions" className="underline">Author proof decisions</Link>
+            <Link href="#distribution-evidence" className="underline">Distribution records</Link>
+            <Link href="#service-verification" className="underline">Service evidence and verification</Link>
+            <Link href={`/admin/projects/${id}/milestones`} className="underline">Milestone verification</Link>
+            <Link href="#final-project-completion" className="underline">Final completion</Link>
+          </div>
+        </div>
+        <Link href={`/admin/projects/${id}#quality-assurance`} className="underline text-sm">Reload quality assessment</Link>
+      </section>
+
       {/* FINAL PROJECT COMPLETION */}
       <section id="final-project-completion" className="panel space-y-4">
         <h2>Final Project Completion</h2>
@@ -778,7 +832,7 @@ export default async function AdminProjectDetails({
         {projectClosed ? <p className="font-semibold">{project.status === 'completed' && project.stage === 'completed' ? 'Project closed. No further completion action is available.' : 'Inconsistent closed lifecycle state. Management investigation required.'}</p> : !canComplete ? (
           <div className="rounded-lg border p-4 space-y-2">
             <p className="font-semibold">Final completion unavailable</p>
-            <p className="text-sm">A current version 1.1 completion assessment, an in-progress project and satisfied completion requirements are required.</p>
+            <p className="text-sm">A current version 1.1 completion assessment with milestone gate 1.0, an in-progress project and satisfied completion requirements are required.</p>
             {blockers.length > 0 && <ul className="list-disc pl-5 text-sm">{blockers.map((blocker, index) => <li key={index}>{blockerLabel(blocker)}</li>)}</ul>}
             <Link href={`/admin/projects/${id}#final-project-completion`} className="underline text-sm">Reload project assessment</Link>
           </div>
@@ -1047,7 +1101,7 @@ export default async function AdminProjectDetails({
       </section>
 
       {/* STAFF PRODUCTION DELIVERABLES */}
-      <ManagementDeliverableReview deliverables={managementDeliverables} />
+      <div id="deliverable-review"><ManagementDeliverableReview deliverables={managementDeliverables} /></div>
 
       <section id="deliverable-resolution" className="panel space-y-5">
         <h2>Specialist Deliverable Resolution</h2>
@@ -1306,7 +1360,7 @@ export default async function AdminProjectDetails({
       </section>
 
       {/* EDITORIAL REVIEW HISTORY */}
-      <section className="panel space-y-4">
+      <section id="editorial-review" className="panel space-y-4">
         <h2>Editorial Review History</h2>
 
         <p className="text-sm text-slate-600">
@@ -1358,7 +1412,7 @@ export default async function AdminProjectDetails({
       </section>
 
       {/* AUTHOR PROOF DECISIONS — ADMINISTRATOR ONLY */}
-      <section className="panel space-y-4">
+      <section id="author-proof-decisions" className="panel space-y-4">
         <div className="space-y-2">
           <h2>Author Proof Decisions</h2>
           <p className="text-sm text-slate-600">
@@ -1435,7 +1489,7 @@ export default async function AdminProjectDetails({
       </section>
 
       {/* DISTRIBUTION MANAGEMENT */}
-      <DistributionManagement projectId={id} records={distributionRecords || []} />
+      <div id="distribution-evidence"><DistributionManagement projectId={id} records={distributionRecords || []} /></div>
 
       {/* CONTRACT MANAGEMENT */}
       <section id="contract-management" className="panel space-y-6">
