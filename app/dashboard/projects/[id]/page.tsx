@@ -242,6 +242,30 @@ export default async function Project({
   const registeredTasks = [...((productionTasks || []) as ProductionTask[])].sort(
     (a, b) => a.task_type.localeCompare(b.task_type)
   );
+  type TimelineMilestone = {
+    milestone_id: string; title: string; display_order: number;
+    planned_start_date: string | null; due_date: string | null;
+    production_progress_percentage: number | null; production_state: string;
+    currently_verified: boolean; verification_state: string; deadline_classification: string;
+  };
+  const { data: timelineData, error: timelineError } = await db.rpc(
+    'get_my_project_milestones', { p_project_id: id }
+  );
+  const timeline = !timelineError && timelineData?.timeline_version === '1.0' &&
+    timelineData.project_id === id && timelineData.project_status === project.status &&
+    timelineData.project_stage === project.stage &&
+    timelineData.project_updated_at === project.updated_at &&
+    Array.isArray(timelineData.milestones) && timelineData.milestones.every((m: TimelineMilestone) =>
+      m && typeof m.milestone_id === 'string' && typeof m.title === 'string' &&
+      Number.isInteger(m.display_order) && typeof m.currently_verified === 'boolean' &&
+      typeof m.production_state === 'string' && typeof m.verification_state === 'string' &&
+      typeof m.deadline_classification === 'string' &&
+      (m.planned_start_date === null || typeof m.planned_start_date === 'string') &&
+      (m.due_date === null || typeof m.due_date === 'string') &&
+      (m.production_progress_percentage === null || percentage(m.production_progress_percentage) !== null))
+    ? timelineData : null;
+  const milestones = timeline ? [...(timeline.milestones as TimelineMilestone[])].sort((a,b) => a.display_order-b.display_order) : [];
+
   const currentStage = publishingStages.find((stage) => stage.key === project.stage);
   const projectClosed = project.status === 'completed' && project.stage === 'completed';
   const projectLocked = project.status === 'completed' || project.stage === 'completed';
@@ -257,6 +281,8 @@ export default async function Project({
       <p className="text-slate-600 mt-4">
         {project.genre} · {formatLabel(project.service)}
       </p>
+
+      <a href="#publishing-timeline" className="inline-block mt-5 font-semibold underline text-[#a67c36]">View your project milestones</a>
 
       <div className="panel mt-8">
         <div className="flex flex-wrap justify-between gap-4">
@@ -300,6 +326,33 @@ export default async function Project({
           </p>
         </div>
       </div>
+
+      <section id="publishing-timeline" className="panel mt-8 space-y-5 scroll-mt-24" aria-labelledby="timeline-heading">
+        <p className="eyebrow">YOUR PUBLISHING JOURNEY</p>
+        <h2 id="timeline-heading" className="font-serif text-2xl">Project Milestones</h2>
+        <p className="text-sm text-slate-600">Follow the milestones registered for your project. Target dates may change as work progresses.</p>
+        {!timeline ? <p role="alert" className="text-sm text-red-700">The current timeline is unavailable. Please refresh to retrieve the latest records.</p> : !milestones.length ? <p className="text-sm text-slate-600">No milestones have been registered for this project yet.</p> : (
+          <ol className="space-y-4 border-l-2 border-[#cba45b] pl-5">
+            {milestones.map((m) => {
+              const value = percentage(m.production_progress_percentage);
+              const state = m.currently_verified ? 'Verified' : m.verification_state === 'reverification_required' ? 'Review required again' : m.production_state === 'production_complete' ? 'Production complete; verification pending' : formatLabel(m.production_state);
+              return <li key={m.milestone_id} className="rounded-lg border border-slate-200 p-4 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h3 className="font-semibold">{m.title}</h3>
+                  <span className={`rounded-full px-3 py-1 text-xs font-semibold ${m.currently_verified ? 'bg-green-100 text-green-800' : 'bg-slate-100 text-slate-800'}`}>{state}</span>
+                </div>
+                {value !== null && <><progress className="w-full" max={100} value={value} aria-label={`${m.title} production progress`} /><p className="text-sm">{value}% production task progress</p></>}
+                <dl className="grid gap-3 text-sm sm:grid-cols-2">
+                  <div><dt className="text-slate-500">Planned start</dt><dd>{formatDate(m.planned_start_date)}</dd></div>
+                  <div><dt className="text-slate-500">Target due date</dt><dd>{formatDate(m.due_date)}</dd></div>
+                </dl>
+                {!projectLocked && !m.currently_verified && ['overdue','due_today','due_within_7_days'].includes(m.deadline_classification) && <p className="text-sm text-amber-800">{m.deadline_classification === 'overdue' ? 'Target date passed; verification pending.' : m.deadline_classification === 'due_today' ? 'Target date is today.' : 'Target date is within seven days.'}</p>}
+              </li>;
+            })}
+          </ol>
+        )}
+        <p className="text-xs text-slate-500">Dates use UTC. Production task completion and formal milestone verification are separate from final project closure.</p>
+      </section>
 
       <section className="panel mt-8 space-y-6" aria-labelledby="production-heading">
         <h2 id="production-heading" className="font-serif text-2xl">Publishing Production Progress</h2>
