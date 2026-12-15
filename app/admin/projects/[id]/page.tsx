@@ -658,6 +658,11 @@ export default async function AdminProjectDetails({
         <h1>{project.title}</h1>
 
         <p>Administrator Project Management</p>
+        <div className="flex flex-wrap gap-3">
+          <Link href={`/admin/projects/${id}/milestones`} className="btn">
+            Milestone Management Centre
+          </Link>
+        </div>
       </header>
 
       {/* PROJECT OVERVIEW */}
