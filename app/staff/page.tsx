@@ -175,6 +175,28 @@ export default async function StaffDashboard() {
         </div>
       </div>
 
+      {staffRole === 'specialist' && (
+        <section className="mt-10" aria-labelledby="specialist-tools-heading">
+          <p className="eyebrow">YOUR PROFESSIONAL TOOLS</p>
+          <h2 id="specialist-tools-heading" className="heading text-3xl mt-2">
+            My Specialist Workspace
+          </h2>
+          <nav aria-label="Specialist workspace" className="grid grid-cols-1 md:grid-cols-3 gap-5 mt-5">
+            {[
+              { href: '/staff/tasks', title: 'My Tasks', description: 'Manage assigned production tasks, deadlines and review submissions.' },
+              { href: '/staff/performance', title: 'My Performance', description: 'View your recorded productivity and deliverable quality indicators.' },
+              { href: '/staff/capacity', title: 'My Capacity & Expertise', description: 'View your availability, workload limits and verified professional skills.' },
+            ].map((tool) => (
+              <Link key={tool.href} href={tool.href} className="panel block hover:border-[#a67c36] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4">
+                <h3 className="font-semibold text-lg">{tool.title}</h3>
+                <p className="text-sm text-slate-600 mt-3">{tool.description}</p>
+                <span className="inline-block mt-4 text-sm font-semibold underline text-[#a67c36]">Open workspace</span>
+              </Link>
+            ))}
+          </nav>
+        </section>
+      )}
+
       <section
         className="grid grid-cols-1 md:grid-cols-3 gap-5 mt-10"
         aria-label="Assignment overview"
