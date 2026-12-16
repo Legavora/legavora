@@ -18,6 +18,21 @@ type Metric = { label: string; value: string; note?: string };
 const tabLabels: Record<Tab, string> = {
   overview: 'Overview', contacts: 'Contacts', pipeline: 'Sales pipeline', 'follow-ups': 'Follow-ups', proposals: 'Proposals',
 };
+const workspaceRoutes: Record<Exclude<Tab,'overview'>, string> = {
+  contacts: '/admin/crm/contacts',
+  pipeline: '/admin/crm/pipeline',
+  'follow-ups': '/admin/crm/activity',
+  proposals: '/admin/crm/proposals',
+};
+const workspaceLabels: Record<Exclude<Tab,'overview'>, string> = {
+  contacts: 'Contact management',
+  pipeline: 'Sales pipeline',
+  'follow-ups': 'Communications & follow-ups',
+  proposals: 'Proposal management',
+};
+const workspaceTabs = ['contacts','pipeline','follow-ups','proposals'] as const;
+const workspaceLinkClass = 'inline-flex items-center rounded-md border border-[#a67c36] px-4 py-2 text-sm font-semibold text-[#926a2c] hover:bg-amber-50';
+
 const stages = ['new','contacted','qualified','proposal_preparation','proposal_sent','negotiation','nurture','on_hold','won','lost'];
 const preferences = ['not_assessed','contact_requested','do_not_contact'];
 const proposalStatuses = ['draft','sent_recorded','revision_requested','accepted_recorded','declined_recorded','withdrawn','superseded'];
@@ -83,6 +98,12 @@ function href(tab: Tab, filters: Filters = {}): string {
   const query = new URLSearchParams({tab});
   for (const [key, value] of Object.entries(filters)) if (value) query.set(key, value);
   return route + '?' + query.toString();
+}
+function workspaceHref(tab: Exclude<Tab,'overview'>, filters: Filters = {}): string {
+  const params = new URLSearchParams();
+  for (const [key, value] of Object.entries(filters)) if (value) params.set(key, value);
+  const search = params.toString();
+  return workspaceRoutes[tab] + (search ? '?' + search : '');
 }
 function RecordLink({tab, id, children}: {tab: Tab; id: unknown; children: ReactNode}) {
   const key = uuid(id);
@@ -297,6 +318,14 @@ async function Directory({db,tab,query,userId}: {db:Db;tab:Exclude<Tab,'overview
   }
   return <section className="mt-8">
     <h2 className="heading text-3xl">{tabLabels[tab]}</h2>
+    <div className="mt-4 flex flex-wrap gap-3">
+      <Link prefetch={false} className={workspaceLinkClass} href={workspaceHref(tab, tab==='follow-ups' && contact ? {contact} : filters)}>
+        Open {workspaceLabels[tab].toLowerCase()}
+      </Link>
+      {tab==='contacts' && <Link prefetch={false} className={workspaceLinkClass} href={workspaceHref('contacts',{mode:'new'})}>New contact</Link>}
+      {tab==='pipeline' && <Link prefetch={false} className={workspaceLinkClass} href={workspaceHref('pipeline',{mode:'new',contact:contact??''})}>New opportunity</Link>}
+      {tab==='proposals' && opportunity && <Link prefetch={false} className={workspaceLinkClass} href={workspaceHref('proposals',{mode:'new',opportunity})}>New proposal draft</Link>}
+    </div>
     {tab==='pipeline'&&<p className="text-sm text-slate-600 mt-2">Pipeline estimates represent potential service value, not contracted revenue or money collected.</p>}
     {tab==='follow-ups'&&<p className="text-sm text-slate-600 mt-2">Reminders are classified by the database. Suppressed reminders must not be treated as permission to contact anyone.</p>}
     {tab==='proposals'&&<p className="text-sm text-slate-600 mt-2">Proposal status is a record of communication and does not send a proposal or create a contract.</p>}
@@ -394,6 +423,18 @@ async function Detail({db,tab,record,query}: {db:Db;tab:Exclude<Tab,'overview'>;
     <Link className={linkClass} href={href(tab)}>Back to {tabLabels[tab].toLowerCase()}</Link>
     <div className="panel mt-5"><h2 className="heading text-3xl break-words">{textValue(tab==='contacts'?r.display_name:r.title,'Record')}</h2>
       <Properties items={props}/>
+      <div className="flex flex-wrap gap-3 mt-5">
+        <Link prefetch={false} className={workspaceLinkClass} href={workspaceHref(tab,{id:record})}>Open {workspaceLabels[tab].toLowerCase()}</Link>
+        {tab==='contacts' && cid && <>
+          <Link prefetch={false} className={workspaceLinkClass} href={workspaceHref('follow-ups',{contact:cid})}>Manage contact activity</Link>
+          {r.archived_at===null && <Link prefetch={false} className={workspaceLinkClass} href={workspaceHref('pipeline',{mode:'new',contact:cid})}>New opportunity</Link>}
+        </>}
+        {tab==='pipeline' && <>
+          <Link prefetch={false} className={workspaceLinkClass} href={workspaceHref('proposals',{opportunity:record,versions:'all'})}>Manage proposal versions</Link>
+          {r.contact_archived_at===null && typeof r.stage==='string' && stages.includes(r.stage) && r.stage!=='won' && r.stage!=='lost' &&
+            <Link prefetch={false} className={workspaceLinkClass} href={workspaceHref('proposals',{mode:'new',opportunity:record})}>New proposal draft</Link>}
+        </>}
+      </div>
       <div className="flex flex-wrap gap-4 mt-5">
         {tab==='contacts'&&cid&&<><Link href={href('pipeline',{contact:cid})} className={linkClass}>Contact opportunities</Link><Link href={href('proposals',{contact:cid})} className={linkClass}>Contact proposals</Link><Link href={href('follow-ups',{contact:cid,filter:'all'})} className={linkClass}>Contact follow-ups</Link></>}
         {tab==='pipeline'&&<Link href={href('proposals',{opportunity:record,versions:'all'})} className={linkClass}>Proposal versions</Link>}
@@ -429,7 +470,14 @@ export default async function CrmManagementPage({searchParams}: {searchParams:Pr
     <h1 className="heading text-4xl mt-3">Customer Relationship Management</h1>
     <p className="text-slate-600 mt-3">Track author relationships, service opportunities, proposals, follow-ups and acquisition performance.</p>
     <div className="mt-4 flex flex-wrap gap-4"><Link className={linkClass} href="/admin">Back to Administration</Link><Link className={linkClass} href="/admin/finance">Financial Management</Link></div>
-    <nav className="flex flex-wrap gap-2 mt-7 border-b border-slate-200 pb-3" aria-label="CRM navigation">
+    <section className="panel mt-7" aria-labelledby="crm-management-workspaces">
+      <h2 id="crm-management-workspaces" className="font-serif text-xl">Management workspaces</h2>
+      <nav className="mt-4 flex flex-wrap gap-3" aria-label="CRM management workspaces">
+        {workspaceTabs.map(t=><Link prefetch={false} key={t} href={workspaceHref(t)} className={workspaceLinkClass}>{workspaceLabels[t]}</Link>)}
+      </nav>
+    </section>
+    <h2 className="mt-7 text-sm font-semibold text-slate-700">CRM reporting views</h2>
+    <nav className="flex flex-wrap gap-2 mt-2 border-b border-slate-200 pb-3" aria-label="CRM reporting views">
       {tabs.map(t=><Link prefetch={false} key={t} href={href(t)} aria-current={t===tab?'page':undefined}
         className={`rounded-md px-4 py-2 text-sm font-semibold ${t===tab?'bg-[#a67c36] text-white':'bg-slate-100 text-slate-700 hover:bg-slate-200'}`}>{tabLabels[t]}</Link>)}
     </nav>
@@ -437,3 +485,6 @@ export default async function CrmManagementPage({searchParams}: {searchParams:Pr
       record?<Detail db={db} tab={tab} record={record} query={query}/>:<Directory db={db} tab={tab} query={query} userId={user.id}/>}
   </main>;
 }
+
+
+
