@@ -183,8 +183,8 @@ export default async function Admin() {
             </h1>
 
             <p className="text-slate-600 mt-3">
-              Manage authors, publishing projects, invoices,
-              approvals, and distribution operations.
+              Manage authors, publishing projects, client relationships,
+              finances, approvals, and distribution operations.
             </p>
           </div>
         </div>
@@ -210,6 +210,9 @@ export default async function Admin() {
         </Link>
         <Link href="/admin/finance" className="btn">
           Financial Management
+        </Link>
+        <Link href="/admin/crm" className="btn" prefetch={false}>
+          Customer Relationship Management (CRM)
         </Link>
         {profile.role === 'admin' && (
           <Link href="/admin/staff" className="btn">
@@ -536,3 +539,6 @@ export default async function Admin() {
     </main>
   );
 }
+
+
+
