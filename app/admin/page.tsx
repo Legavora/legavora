@@ -214,6 +214,9 @@ export default async function Admin() {
         <Link href="/admin/crm" className="btn" prefetch={false}>
           Customer Relationship Management (CRM)
         </Link>
+        <Link href="/admin/business-intelligence" className="btn" prefetch={false}>
+          Business Intelligence
+        </Link>
         {profile.role === 'admin' && (
           <Link href="/admin/staff" className="btn">
             Manage Staff
